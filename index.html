@@ -1222,8 +1222,10 @@ const ILLO = {
 /* ---------- categorias ---------- */
 const CATS = {
   receita:[['salario','Salário','#16a34a','trend'],['freela','Freelance / extra','#0ea5e9','spark'],['rendimentos','Rendimentos','#7c3aed','trend'],['reembolso','Reembolso','#d97706','flow'],['amigos-r','Amigos (me pagaram)','#db2777','users'],['outros-r','Outras entradas','#94a3b8','dots']],
-  despesa:[['delivery','Delivery','#ea1d2c','bag'],['alimentacao','Restaurantes e lanches','#f59e0b','fork'],['combustivel','Combustível','#0f766e','fuel'],['transporte','Uber e transporte','#2563eb','pin'],['saude','Saúde e academia','#16a34a','heart'],['cuidados','Beleza e cuidados','#ec4899','spark'],['educacao','Educação','#06b6d4','ticket'],['lazer','Lazer','#a855f7','popcorn'],['assinaturas','Assinaturas','#e11d48','bolt'],['compras','Compras','#a16207','cart'],['presentes','Presentes','#f97316','heart'],['amigos','Amigos','#db2777','users'],['futebol','Futebol society','#15803d','ball'],['familia','Família e ajuda','#0891b2','heart'],['viagem','Viagens','#0d9488','pin'],['contasp','Contas pessoais','#64748b','bolt'],['fatura','Fatura do cartão','#7c3aed','card'],['outros-d','Outros gastos','#94a3b8','dots']],
+  despesa:[['delivery','Delivery','#ea1d2c','bag'],['alimentacao','Restaurantes e lanches','#f59e0b','fork'],['combustivel','Combustível','#0f766e','fuel'],['transporte','Uber e transporte','#2563eb','pin'],['saude','Saúde e academia','#16a34a','heart'],['cuidados','Beleza e cuidados','#ec4899','spark'],['educacao','Educação','#06b6d4','ticket'],['lazer','Lazer','#a855f7','popcorn'],['assinaturas','Assinaturas','#e11d48','bolt'],['compras','Compras','#a16207','cart'],['presentes','Presentes','#f97316','heart'],['amigos','Amigos','#db2777','users'],['futebol','Futebol society','#15803d','ball'],['poker','Poker','#7c3aed','spark'],['familia','Família e ajuda','#0891b2','heart'],['viagem','Viagens','#0d9488','pin'],['contasp','Contas pessoais','#64748b','bolt'],['fatura','Fatura do cartão','#7c3aed','card'],['outros-d','Outros gastos','#94a3b8','dots']],
   investimento:[['reserva','Reserva de emergência','#7c3aed','lock'],['rendafixa','Renda fixa','#4f46e5','trend'],['acoes','Ações e FIIs','#0284c7','trend'],['previdencia','Previdência','#14b8a6','lock'],['outros-i','Outros investimentos','#94a3b8','dots']],
+  // dinheiro emprestado: não é gasto nem renda (tipo próprio); valor positivo = emprestei, negativo = voltou
+  emprestimo:[['emprestimo','Empréstimo','#0891b2','users']],
   casa:[['moradia','Aluguel e condomínio','#2563eb','key'],['contas','Luz, água, gás e internet','#64748b','bolt'],['mercado','Mercado','#f97316','cart'],['manutencao','Limpeza e manutenção','#a16207','wrench'],['pets','Pets','#d946ef','paw'],['lazer2','Lazer a dois','#8b5cf6','popcorn'],['delivery2','Delivery a dois','#f59e0b','fork'],['outros-c','Outros da casa','#94a3b8','dots']],
 };
 const catList = k => CATS[k].map(([id, nome, cor, ic]) => ({id, nome, cor, ic}));
@@ -1451,7 +1453,7 @@ function vVisao(){
   const grid = s => s.trim() ? `<div class="grid" style="margin-bottom:16px">${s}</div>` : '';  const pane = {
     // Resumo enxuto: quanto ainda dá para gastar, o que precisa de atenção e o que falta pagar. O detalhe de cada número fica nas outras abas
     resumo:() => salarioCardHTML(d) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + grid(cContas('c12')),
-    dinheiro:() => vis('margem', () => margemHTML(d)) + vis('salario', () => ateSalarioHTML(d)) + grid(cSaldo()) + vis('dinheiro', () => dinheiroHTML(d)) + grid(vis('patrimonio', () => patrimonioHTML(d)) + vis('previsao', () => projecaoHTML(d))),
+    dinheiro:() => vis('margem', () => margemHTML(d)) + vis('salario', () => ateSalarioHTML(d)) + grid(cSaldo()) + emprestimosHTML(d) + vis('dinheiro', () => dinheiroHTML(d)) + grid(vis('patrimonio', () => patrimonioHTML(d)) + vis('previsao', () => projecaoHTML(d))),
     gastos:() => { const comp = comprometidoHTML(d); return vis('divididos', () => divididosHTML(d)) + vis('semana', () => semanaHTML(d)) + vis('kpis', () => kpisAntigos(M, d)) + vis('fechamento', () => fechamentoCardHTML(d)) + grid(cMes6(comp ? 'c6' : 'c12') + comp) + grid(vis('dozemeses', () => dozeMesesHTML(d)) + ondeGastaHTML(d)); },
     economizar:() => vis('dicas', () => dicasHTML(d)) + vis('divisao', () => divisaoHTML(d)) + pixOrgHTML(d) +vis('fontes', () => dicasFontesHTML(d)) + grid(assinaturasHTML(d)),
     casa:() => grid(cDivisao() + cMoradia()),
@@ -2010,6 +2012,10 @@ function localGuess(r, d){
   const n = norm(r.desc), rule = d.perfil?.regras?.[ruleKey(r.desc)];
   if (r.origem !== 'cartao' && (r.minha || ehMinhaTransf(r.desc, d))) return {tipo:'ignorar', destino:'pessoal', cat:'', conf:.95, minhaTransf:true};   // Pix/TED com o próprio nome = entre minhas contas (o Open Finance também avisa)
   const ac = r.origem !== 'cartao' ? acertoDoPix(r, d) : null; if (ac) return ac;   // Pix para/de quem mora comigo no valor do acerto da casa
+  // conta de passagem (ex.: caixa do poker): o que entra e sai dos amigos não é renda nem gasto; fica na categoria Poker só o resultado (entrou abate, saiu soma)
+  // Pix de quem me deve um empréstimo: é a devolução (não é renda)
+  if (r.origem !== 'cartao' && r.valor > 0 && ehRecebido(r.desc)) { const p = pagadorDe(r.desc), e = p && !p.empresa ? emprestimoDe(p.k, d) : null; if (e && e.falta >= .01) return {tipo:'emprestimo', destino:'pessoal', cat:'emprestimo', conf:.95, devedor:e.nome}; }
+  if (r.origem !== 'cartao' && ehPassagem(r.banco, d) && !ehPagCartaoTexto(n)) return {tipo:'despesa', destino:'pessoal', cat:'poker', conf:.95, ...(r.valor > 0 ? {credito:true} : {})};
   if (r.origem === 'cartao' && r.pagFat) return {tipo:'ignorar', destino:'pessoal', cat:'', conf:.95};   // pagamento da fatura dentro do cartão (marcado pelo Open Finance)
   if (r.valor < 0 && (!rule || (rule.tipo === 'despesa' && rule.destino !== 'casa'))) {   // delivery e posto têm categoria própria
     if (RE_DELIVERY.test(n)) return {tipo:'despesa', destino:'pessoal', cat:'delivery', conf:.92};
@@ -2183,12 +2189,12 @@ async function saveImport(){
       // estorno de compra da casa (crédito na fatura) abate o gasto da casa: valor negativo
       if (r.destino === 'casa') { gastos.push({desc:r.desc, valor:r.origem === 'cartao' && (r.credito || r.valor > 0) ? -Math.abs(r.valor) : Math.abs(r.valor), data:r.data, mes:k, cat:r.cat, pagoPor:me, criadoPor:me, origem:'extrato', fp:r.fp, criado:new Date().toISOString(), ...(r.extId ? {extId:r.extId} : {}),
         ...(r.origem === 'cartao' ? {viaCartao:true, ...(r.venc ? {venc:r.venc} : {}), ...(imp.cardId ? {cardId:imp.cardId} : {})} : {})}); return; }   // da casa, mas pago no cartão: entra no total da fatura
-      const valor = r.tipo === 'investimento' ? -r.valor : (r.credito || (r.origem === 'cartao' && r.tipo === 'despesa' && r.valor > 0)) ? -Math.abs(r.valor) : Math.abs(r.valor);   // crédito na fatura = gasto negativo
+      const valor = r.tipo === 'investimento' || r.tipo === 'emprestimo' ? -r.valor : (r.credito ||   /* empréstimo: emprestei = positivo, voltou = negativo */ (r.origem === 'cartao' && r.tipo === 'despesa' && r.valor > 0)) ? -Math.abs(r.valor) : Math.abs(r.valor);   // crédito na fatura = gasto negativo
       const cc = r.origem === 'cartao' && r.tipo === 'despesa' && imp.cardId && cardOf(imp.cardId), viaFat = r.origem === 'cartao' && r.tipo === 'despesa' && r.venc;
       const dt = viaFat ? r.venc : cc ? dueDateFor(cc, r.data) : r.data;   // fatura importada: a compra entra no mês do vencimento dela
       const bk = r.banco || (cc ? bancoCanon(cc.banco) : ''), cxs = (perfil.ativos || []).filter(a => a.prod === 'caixinha');
       const assetId = r.tipo === 'investimento' && cxs.length === 1 && /rdb|caixinha/.test(norm(r.desc)) ? cxs[0].id : null;   // aplicação/resgate de RDB vai direto para a caixinha
-      (byMonth[dt.slice(0, 7)] ||= []).push({id:rid(), tipo:r.tipo, desc:r.desc, valor:r2(valor), data:dt, cat:r.cat, origem:'extrato', fp:r.fp, ...(r.extId ? {extId:r.extId} : {}), ...(bk ? {banco:bk} : {}), ...(assetId ? {assetId} : {}), ...(r.juros ? {juros:r.juros} : {}), ...(r.origem === 'cartao' && !cc ? {viaCartao:true, buyDate:r.data} : {}), ...(cc ? {cardId:cc.id, buyDate:r.data} : {}), ...(r.origem === 'cartao' && dt < TODAY ? {paid:true} : {})});   // sem "paid": vira paga sozinha quando vence ou quando o pagamento aparece no extrato
+      (byMonth[dt.slice(0, 7)] ||= []).push({id:rid(), tipo:r.tipo, desc:r.desc, valor:r2(valor), data:dt, cat:r.cat, origem:'extrato', fp:r.fp, ...(r.extId ? {extId:r.extId} : {}), ...(r.devedor ? {devedor:r.devedor} : {}), ...(bk ? {banco:bk} : {}), ...(assetId ? {assetId} : {}), ...(r.juros ? {juros:r.juros} : {}), ...(r.origem === 'cartao' && !cc ? {viaCartao:true, buyDate:r.data} : {}), ...(cc ? {cardId:cc.id, buyDate:r.data} : {}), ...(r.origem === 'cartao' && dt < TODAY ? {paid:true} : {})});   // sem "paid": vira paga sozinha quando vence ou quando o pagamento aparece no extrato
     });
     // "é a mesma compra": sai o lançamento manual (e as outras parcelas dele), fica o da fatura
     const trocas = new Set(rows.filter(r => r.troca).map(r => r.troca)), mudou = new Set();
@@ -2715,7 +2721,7 @@ function txModal(t, o = {}){
     ${!st.casa && !st.card ? `<label class="field"><span>Banco / conta</span><select id="fbk"><option value="">Não informar</option>${bancoOpts(st.banco, bancosUsados(d))}</select></label>` : ''}
     ${ed && t.cardId ? `<p class="note" style="margin-top:-4px">Compra no cartão ${esc(cardOf(t.cardId)?.nome || '')}, na fatura que vence em ${fmtD(t.data)}.</p>` : ''}
     <p class="err" id="fe"></p>
-    <div class="mfoot">${ed ? `<button type="button" class="btn ghost left" data-act="deltx" data-id="${esc(t.id)}">${I('trash')} Excluir</button>` : ''}${ed && t.tipo === 'despesa' && t.valor > 0 && !t.reembolso ? `<button type="button" class="btn ghost" data-act="dividirtx" data-id="${esc(t.id)}" title="Você pagou e os amigos vão mandar a parte deles por Pix">${I('users')} Dividir com amigos</button>` : ''}<button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">${ed ? 'Salvar' : 'Lançar'}</button></div></form>`; };
+    <div class="mfoot">${ed ? `<button type="button" class="btn ghost left" data-act="deltx" data-id="${esc(t.id)}">${I('trash')} Excluir</button>` : ''}${ed && t.tipo === 'despesa' && t.valor > 0 && !t.reembolso ? `<button type="button" class="btn ghost" data-act="dividirtx" data-id="${esc(t.id)}" title="Você pagou e os amigos vão mandar a parte deles por Pix">${I('users')} Dividir com amigos</button>` : ''}${ed && !t.cardId && !t.viaCartao && t.tipo === 'despesa' && t.valor > 0 && !t.reembolso ? `<button type="button" class="btn ghost" data-act="emprestei" data-id="${esc(t.id)}" title="Não é gasto: a pessoa vai te devolver">${I('flow')} Emprestei (vai voltar)</button>` : ''}${ed && t.tipo === 'receita' ? `<button type="button" class="btn ghost" data-act="emprestei" data-id="${esc(t.id)}" title="Não é renda: alguém te devolvendo um empréstimo">${I('flow')} É devolução de empréstimo</button>` : ''}<button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">${ed ? 'Salvar' : 'Lançar'}</button></div></form>`; };
   const read = () => { const g = id => $('#' + id); if (g('fd')) st.desc = g('fd').value; if (g('fv')) st.valor = g('fv').value; if (g('fdt')) st.data = g('fdt').value; if (g('fc')) st.cat = g('fc').value;
     if (g('fcasa')) st.casa = g('fcasa').checked; if (g('fpg')) st.card = g('fpg').value; if (g('fpar')) st.parc = g('fpar').value; if (g('frep')) st.rep = g('frep').value; if (g('fat')) st.ativo = g('fat').value; if (g('fq')) st.qty = g('fq').value; if (g('fbk')) st.banco = g('fbk').value; };
   const draw = () => { $('#modal').innerHTML = body(); wire(); };
@@ -4453,6 +4459,48 @@ function pgDesde(acc, banco, card){
   const ate = pgCfg()?.contas?.[acc.id]?.ate; if (ate) return somaDias(ate, -10);
   const meus = allTx().filter(t => card ? t.cardId === card.id : (!t.cardId && !t.viaCartao && bancoDe(t) === banco)).map(t => t.buyDate || t.data).filter(x => x <= TODAY).sort();
   return meus.length ? somaDias(meus[meus.length - 1], 1) : somaDias(TODAY, -90); }
+/* ---------- dinheiro emprestado: por pessoa, quanto saiu, quanto voltou e quanto falta ---------- */
+function emprestimos(d = D()){ return memo(d, 'emprest', () => { const por = {};
+  allTx(d).filter(t => t.tipo === 'emprestimo').forEach(t => { const nome = t.devedor || nomeBonito((t.valor > 0 ? destinatarioDe(t.desc) : pagadorDe(t.desc))?.nome || 'Sem nome'), k = norm(nome);
+    const o = (por[k] ||= {nome, emprestei:0, voltou:0, itens:[]}); if (t.valor > 0) o.emprestei += t.valor; else o.voltou += -t.valor; o.itens.push(t); });
+  return Object.values(por).map(o => ({...o, emprestei:r2(o.emprestei), voltou:r2(o.voltou), falta:r2(Math.max(0, o.emprestei - o.voltou)), desde:o.itens.map(t => t.data).sort()[0]})).sort((a, b) => b.falta - a.falta); }); }
+// o empréstimo de uma pessoa, pelo nome do Pix (basta o primeiro e o último nome baterem; ou todos os nomes que eu digitei)
+const emprestimoDe = (k, d = D()) => emprestimos(d).find(e => { const a = norm(e.nome).split(' ').filter(w => w.length > 1), b = k.split(' '); return a.length && a.every(w => b.includes(w)) || (a[0] === b[0] && a[a.length - 1] === b[b.length - 1]); });
+function emprestimosHTML(d){ const l = emprestimos(d); if (!l.length) return ''; const aberto = l.filter(e => e.falta >= .01), tot = r2(sum(aberto, e => e.falta));
+  return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>Dinheiro emprestado</h2><small>não conta como gasto nem como renda · quando a pessoa devolve por Pix, eu reconheço sozinho</small></div></div>
+    <div class="big b2" style="margin-top:6px">${big(tot)}</div><div class="sub">a receber de ${aberto.length} pessoa(s)</div>
+    <div class="rows" style="margin-top:8px">${l.map(e => `<div class="row"><span class="nm" style="white-space:normal"><b>${esc(e.nome)}</b><small>emprestou ${money(e.emprestei)} desde ${fmtD(e.desde)}${e.voltou ? ` · voltou ${money(e.voltou)}` : ''}</small></span><span class="val ${e.falta >= .01 ? '' : 'pos'}">${e.falta >= .01 ? 'falta ' + money(e.falta) : 'quitado'}</span><button type="button" class="btn ghost sm" data-act="empcomb" data-nome="${esc(e.nome)}" title="Combinaram devolver outro valor (ex.: com um a mais)">Combinar valor</button></div>`).join('')}</div>
+    <p class="note" style="margin-top:8px">Para marcar: abra o lançamento (o Pix que você mandou) e toque em “Emprestei (vai voltar)”. Uma devolução que eu não reconhecer: abra a entrada e toque em “É devolução de empréstimo”.</p></article></div>`; }
+// transforma um lançamento em empréstimo (saiu) ou devolução (entrou); voltar atrás desfaz
+async function virarEmprestimo(t, devedor){ const k = t.data.slice(0, 7), ida = t.tipo !== 'receita';
+  const n = {...t, tipo:'emprestimo', cat:'emprestimo', valor:ida ? Math.abs(t.valor) : -Math.abs(t.valor), devedor, tipoAntes:t.tipo, catAntes:t.cat};
+  S.months[k] = S.months[k].map(x => x.id === t.id ? n : x); await writeMonth(k, S.months[k]); }
+// "ele vai me devolver X no total": a diferença vira um acréscimo combinado (aumenta o que falta, não mexe no saldo)
+async function combinarTotal(nome, total, data = TODAY){ const e = emprestimos().find(x => norm(x.nome) === norm(nome)), extra = r2(total - (e ? e.falta : 0)); if (Math.abs(extra) < .01) return 0;
+  const k = data.slice(0, 7); S.months[k] = [...(S.months[k] || []), {id:rid(), tipo:'emprestimo', cat:'emprestimo', desc:`${extra > 0 ? 'Acréscimo combinado' : 'Desconto combinado'} - ${nome}`, valor:extra, data, devedor:nome, semCaixa:true, origem:'manual'}];
+  await writeMonth(k, S.months[k]); return extra; }
+ACT.empcomb = el => { const nome = el.dataset.nome, e = emprestimos().find(x => x.nome === nome); if (!e || !guard()) return;
+  openModal(`<h3>Quanto ${esc(nome)} vai te devolver?</h3><form id="mf"><p class="note" style="margin-top:0">Hoje falta ${money(e.falta)}. Se combinaram outro total (com um valor a mais, ou um desconto), digite o total que ainda vai voltar. Não mexe no seu saldo.</p>
+    <label class="field"><span>Total que ainda vai voltar</span><input id="edt" inputmode="decimal" value="${String(e.falta).replace('.', ',')}"></label><p class="err" id="fe"></p><div class="mfoot"><button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">Salvar</button></div></form>`);
+  $('#mf').onsubmit = async ev => { ev.preventDefault(); const v = parseAmt($('#edt').value); if (!(v >= 0)) { $('#fe').textContent = 'Digite o valor.'; return; }
+    closeModal(); try { await combinarTotal(nome, v); render(); toast(`Anotado: ${nome} vai devolver ${money(v)}.`); } catch (er) { toast('Não salvou: ' + dbMsg(er)); } }; };
+ACT.emprestei = el => { const t = allTx().find(x => x.id === el.dataset.id); if (!t || !guard()) return; const ida = t.tipo !== 'receita', abertos = emprestimos().filter(e => e.falta >= .01);
+  const sug = nomeBonito((ida ? destinatarioDe(t.desc) : pagadorDe(t.desc))?.nome || '');
+  openModal(`<h3>${ida ? 'Emprestei (vai voltar)' : 'É devolução de empréstimo'}</h3><form id="mf"><p class="note" style="margin-top:0">${esc(t.desc)} · <b>${money(Math.abs(t.valor))}</b>. ${ida ? 'Sai dos seus gastos e fica em “Dinheiro emprestado”, até a pessoa devolver.' : 'Não conta como renda: abate o que a pessoa te devia.'}</p>
+    <label class="field"><span>${ida ? 'Para quem?' : 'Quem devolveu?'}</span><input id="edv" list="edvl" value="${esc(ida ? sug : (abertos.find(e => sug && emprestimoDe(norm(sug)) === e)?.nome || sug))}" maxlength="60"><datalist id="edvl">${abertos.map(e => `<option value="${esc(e.nome)}">`).join('')}</datalist></label>
+    ${ida ? `<label class="field"><span>Ele vai devolver mais do que isso? <small class="sub" style="font-weight:400">(opcional: quanto vai te devolver no total, somando o que já devia)</small></span><input id="edt" inputmode="decimal" placeholder="ex.: 5000"></label>` : ''}
+    <p class="err" id="fe"></p><div class="mfoot"><button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">Salvar</button></div></form>`);
+  $('#mf').onsubmit = async e => { e.preventDefault(); const nome = $('#edv').value.trim(); if (!nome) { $('#fe').textContent = 'Diga o nome da pessoa.'; return; }
+    const tot = ida ? (parseAmt($('#edt')?.value || '') || 0) : 0;
+    closeModal(); try { await virarEmprestimo(t, nome); if (tot > 0) await combinarTotal(nome, tot, t.data); render(); toast(ida ? `Anotado: ${nome} te deve ${money(Math.abs(t.valor))}.` : `Anotado: ${nome} devolveu ${money(Math.abs(t.valor))}.`); } catch (er) { toast('Não salvou: ' + dbMsg(er)); } }; };
+const ehPassagem = (banco, d = D()) => !!banco && (d.perfil?.passagem || []).some(b => bancoCanon(b) === bancoCanon(banco));
+/* conta marcada como de passagem: o que já entrou dela vira Poker (entrada abate, saída soma). Pagamento de fatura e transferência minha não mudam */
+async function aplicarPassagem(){ const d = D(), mud = new Set();
+  Object.entries(S.months).forEach(([k, l]) => { let m = false; const n = l.map(t => { if (t.cardId || t.viaCartao || !ehPassagem(bancoDe(t), d) || t.cat === 'poker' || t.cat === 'fatura' || ehPagCartaoTexto(norm(t.desc)) || ehMinhaTransf(t.desc, d) || !['despesa', 'receita'].includes(t.tipo)) return t;
+    m = true; return {...t, tipo:'despesa', cat:'poker', valor:t.tipo === 'receita' ? -Math.abs(t.valor) : Math.abs(t.valor), catAntes:t.cat, tipoAntes:t.tipo}; }); if (m) { S.months[k] = n; mud.add(k); } });
+  await Promise.all([...mud].map(k => writeMonth(k, S.months[k]))); return mud.size; }
+// crédito no cartão que é pagamento da fatura (não estorno): "Pagamento recebido", "PAGAMENTO COM SALDO" (Itaú), "Pgto"...
+const ehPagamentoNoCartao = (cat, desc) => /credit card payment|pagamento de fatura|bill payment/i.test(cat || '') || RE_PAG_CARTAO.test(norm(desc)) || /^(pagamento|pgto|pagto)\b/.test(norm(desc));
 /* em qual fatura cai a parcela i de n: se a mesma compra já está numa fatura em PDF (mesmo valor, mesmo nome, parcela j/n), segue o que o banco fez
    (fatura da parcela j + (i − j) meses). Senão, pela data da compra. Assim compra feita no dia do fechamento cai onde o banco colocou */
 function vencParcela(c, compra, i, n, desc, valor){ const w = palavrasDesc(desc); let ref = null, j = 0;
@@ -4469,7 +4517,7 @@ function pgArquivo(acc, txs, banco, card){
   // a Pluggy separa com "|" ("Transferência Recebida|FULANO"): vira " - ", como nos extratos, para o app achar o nome da pessoa do Pix
   const rows = txs.filter(t => t && t.status !== 'PENDING' && t.id).map(t => { const cm = t.creditCardMetadata || {}, nI = +cm.installmentNumber || 0, nT = +cm.totalInstallments || 0;
     // "SHOPEE 9/10" vira "SHOPEE - Parcela 9/10" (sem repetir o número)
-    const desc0 = String(t.description || t.descriptionRaw || 'Lançamento').replace(/\s*\|\s*/g, ' - ').trim().replace(nT > 1 ? /\s+\d{1,2}\s*\/\s*\d{1,2}$/ : /$^/, '');
+    const desc0 = String(t.description || t.descriptionRaw || 'Lançamento').replace(/\s*\|\s*/g, ' - ').trim().replace(nT > 1 ? /\s*\d{1,2}\s*\/\s*\d{1,2}$/ : /$^/, '').trim();   // "SA01/06" no fim (Itaú) também
     const parc = nT > 1 && nI && !/parcela\s*\d+\s*\/\s*\d+/i.test(desc0) ? ` - Parcela ${nI}/${nT}` : '';
     const posted = String(t.date || '').slice(0, 10), compra = /^\d{4}-\d{2}-\d{2}/.test(cm.purchaseDate || '') ? cm.purchaseDate.slice(0, 10) : '', data = cartao && compra ? compra : posted, amt = +t.amount || 0, cat = String(t.category || '');
     // fatura de uma parcela: a da compra + (número da parcela − 1) meses. A data que a Pluggy manda para parcela não diz a fatura certa
@@ -4477,7 +4525,7 @@ function pgArquivo(acc, txs, banco, card){
     // cartão: na Pluggy, gasto é positivo e pagamento/estorno é negativo. No app, gasto do cartão é negativo
     const valor = cartao ? -amt : t.type === 'DEBIT' ? -Math.abs(amt) : t.type === 'CREDIT' ? Math.abs(amt) : amt;
     return {data, desc:desc0 + parc, valor:r2(valor), assinado:true, extId:'pg:' + t.id, ...(venc ? {venc} : {}),
-      ...(cartao && amt < 0 && (/credit card payment|pagamento de fatura|bill payment/i.test(cat) || RE_PAG_CARTAO.test(norm(desc0))) ? {pagFat:true} : {}),
+      ...(cartao && amt < 0 && ehPagamentoNoCartao(cat, desc0) ? {pagFat:true} : {}),
       ...(!cartao && /same person|mesma titularidade/i.test(cat) ? {minha:true} : {})}; })
     .filter(r => r.valor && /^\d{4}-\d{2}-\d{2}$/.test(r.data));
   return {name:`Open Finance · ${banco || acc.name || 'conta'}${cartao ? ' (cartão)' : ''}`, origem:cartao ? 'cartao' : 'conta', banco, rows, sinalPronto:true, pluggy:true}; }
@@ -4499,6 +4547,10 @@ async function pgLimparRepetidos(){ const ehPg = t => String(t.extId || '').star
     const desc = t.desc.replace(/\s+\d{1,2}\s*\/\s*\d{1,2}(?= - Parcela)/, ''), [pi, pn] = pr.split('/').map(Number), venc = vencParcela(c, t.buyDate, pi, pn, desc, t.valor);
     if (desc === t.desc && venc === t.data) return; const n = {...t, desc, data:venc}, k2 = venc.slice(0, 7);
     S.months[k] = S.months[k].filter(x => x.id !== t.id); S.months[k2] = [...(S.months[k2] || []), n]; mud.add(k); mud.add(k2); }));
+  // 1b) pagamento da fatura que entrou como crédito no cartão (versão anterior não reconhecia "PAGAMENTO COM SALDO"): sai.
+  //     E pagamento de fatura que saiu da conta de um banco cujo cartão está no app (as compras do cartão já contam como gasto): sai
+  const temCartao = b => cartoes().some(c => bancoCanon(c.banco) === bancoCanon(b));
+  Object.entries(S.months).forEach(([k, l]) => { const n = l.filter(t => !(ehPg(t) && ((t.cardId && t.valor < 0 && ehPagamentoNoCartao('', t.desc)) || (!t.cardId && !t.viaCartao && t.cat === 'fatura' && temCartao(bancoDe(t)))))); if (n.length !== l.length) { S.months[k] = n; mud.add(k); } });
   // 2) o que entrou pelo Open Finance e já estava salvo por um extrato/fatura: sai o do Open Finance (parcela: vale o número dela e a fatura)
   const all = allTx(), idx = {}, tirar = new Set();
   all.filter(t => !ehPg(t)).forEach(t => (idx[Math.abs(r2(t.valor)).toFixed(2)] ||= []).push({t, w:palavrasDesc(t.desc), pr:numParcela(t.desc)}));
@@ -4522,10 +4574,12 @@ async function pgSincronizar(manual, continuar){
   try {
     if (window.fadBackup && PG.bkDia !== TODAY) { try { await window.fadBackup.criar('antes-do-open-finance'); PG.bkDia = TODAY; } catch (e) {} }   // uma cópia antes de mexer nos dados
     { const n = await pgLimparRepetidos().catch(() => 0); if (n) avisos.push(`Tirei ${n} lançamento(s) que tinham entrado duas vezes (pelo Open Finance e pelo extrato).`); }
+    await aplicarPassagem().catch(() => {});
     for (const it of cfg.itens) {
       let item = null; try { item = await pgFetch('/items/' + encodeURIComponent(it.id), cfg); } catch (e) { if (e.cod !== 404) throw e; avisos.push(`Não achei a conexão ${it.banco || it.id.slice(0, 8)} na Pluggy: confira o código em Ajustes.`); continue; }
       if (/LOGIN_ERROR|OUTDATED|WAITING_USER_INPUT/.test(item?.status || '')) avisos.push(`${it.banco || 'Um banco'}: a conexão precisa ser refeita no MeuPluggy (os dados podem estar velhos).`);
-      const accs = (await pgFetch('/accounts?itemId=' + encodeURIComponent(it.id), cfg)).results || [];
+      // cartões primeiro: assim o pagamento da fatura que sai da conta já encontra o cartão e não conta como gasto (as compras já contam)
+      const accs = ((await pgFetch('/accounts?itemId=' + encodeURIComponent(it.id), cfg)).results || []).sort((a, b) => (b.type === 'CREDIT') - (a.type === 'CREDIT'));
       for (const acc of accs) {
         const banco = it.banco || pgBancoDe(acc, item) || 'Banco', cartao = acc.type === 'CREDIT', card = cartao ? await pgCartao(acc, banco) : null;
         // pelo MeuPluggy o saldo costuma vir 0 (não informado): saldo zero da Pluggy não apaga o saldo que o app já sabe
@@ -4547,6 +4601,12 @@ async function pgSincronizar(manual, continuar){
   render(); if (manual || novos > 0 || pendente || PG.erro) toast(PG.erro ? 'Open Finance: ' + PG.erro : pendente ? 'Alguns lançamentos esperam por você no Assistente.' : novos > 0 ? `${novos} lançamento(s) novo(s) do Open Finance.` : 'Tudo em dia.');
 }
 ACT.pgagora = () => pgSincronizar(true);
+// conta de passagem: escolher (ou tirar) reclassifica o que já entrou dela
+document.addEventListener('change', async e => { if (e.target.id !== 'pgpassagem' || !guard()) return; const b = e.target.value;
+  try { const antes = S.perfil?.passagem || [];
+    if (!b && antes.length) { const mud = new Set(); Object.entries(S.months).forEach(([k, l]) => { let m = false; const n = l.map(t => { if (t.cat !== 'poker' || !t.tipoAntes || !antes.includes(bancoDe(t))) return t; m = true; const x = {...t, tipo:t.tipoAntes, cat:t.catAntes || (t.tipoAntes === 'receita' ? 'outros-r' : 'outros-d'), valor:Math.abs(t.valor)}; delete x.tipoAntes; delete x.catAntes; return x; }); if (m) { S.months[k] = n; mud.add(k); } }); await Promise.all([...mud].map(k => writeMonth(k, S.months[k]))); }
+    await mudaPerfil(p => { p.passagem = b ? [b] : []; }); if (b) await aplicarPassagem(); render(); toast(b ? `${b} virou conta de passagem: o que entra e sai dos amigos agora fica só como resultado, em Poker.` : 'Nenhuma conta de passagem.'); }
+  catch (er) { toast('Não salvou: ' + dbMsg(er)); } });
 // atualização automática: uma vez por dia (e, se der erro, tenta de novo depois de 1 hora)
 function pgAuto(){ const c = pgCfg(); if (!window.FAD_LOCAL || !S.ready || S.demo || !c?.clientId || c.auto === false || PG.rodando) return;
   if ((c.ultima && iso(new Date(c.ultima))) === TODAY || Date.now() - PG.tentouEm < 3600e3) return; pgSincronizar(false); }
@@ -4559,6 +4619,8 @@ function pluggyCardHTML(){
     ${ok ? `<p class="note" style="margin:6px 0 8px">Última atualização: <b>${ult}</b>${(cfg.erro || PG.erro) ? ` · <span class="neg">${esc(PG.erro || cfg.erro)}</span>` : ''}</p>
       <div class="rows">${contas.length ? contas.map(x => `<div class="row"><span class="nm"><i class="dot" style="background:${bancoCor(x.banco)}"></i> ${esc(x.nome || x.banco)}<small>${esc(x.banco)} · ${x.tipo === 'CREDIT' ? 'cartão de crédito' : 'conta'} · lançamentos até ${fmtD(x.ate)}</small></span><span class="val">${x.tipo === 'CREDIT' ? '' : money(+x.saldo || 0)}</span></div>`).join('')
         : `<div class="note">${(cfg.itens || []).length} banco(s) ligado(s). As contas aparecem aqui depois da primeira atualização.</div>`}</div>
+      <label class="field" style="margin-top:10px"><span>Conta de passagem <small class="sub" style="font-weight:400">(ex.: caixa do poker: o que entra e sai dos amigos não é renda nem gasto; vale só o resultado, na categoria Poker)</small></span>
+        <select id="pgpassagem"><option value="">Nenhuma</option>${[...new Set((cfg.itens || []).map(i => i.banco).filter(Boolean))].map(b => `<option ${(S.perfil?.passagem || []).includes(b) ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
       <label class="check" style="margin-top:8px"><input type="checkbox" data-act="pgauto" ${cfg.auto !== false ? 'checked' : ''}> Atualizar sozinho uma vez por dia</label>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn sm ghost" data-act="pgconfig">${I('edit')} Bancos e chaves</button><button class="btn sm ghost" data-act="pgdesligar">${I('x')} Desligar</button></div>
       <p class="note" style="margin-top:8px">Os lançamentos passam pelas mesmas regras dos extratos: o que tiver dúvida espera por você no Assistente, e nada entra duas vezes. Antes de cada atualização diária, o app faz um backup.</p>`
