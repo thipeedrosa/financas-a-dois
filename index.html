@@ -1157,6 +1157,7 @@ const NORMC = new Map();   // as mesmas descrições se repetem muito: guarda o 
 const norm = s => { s = String(s || ''); let v = NORMC.get(s); if (v !== undefined) return v; v = s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); if (NORMC.size > 30000) NORMC.clear(); NORMC.set(s, v); return v; };
 const RULE_STOP = new Set('transferencia transferencias transf enviada enviado recebida recebido pelo pela pix ted doc compra debito credito pagamento pagto efetuado realizado boleto via para com das dos agencia conta banco pagamentos instituicao'.split(' '));
 // palavras que identificam um lançamento (nome da pessoa ou da loja), sem "transferência", "recebida", "pix"...: para achar o mesmo lançamento escrito de outro jeito
+const numParcela = s => { const m = /parcela\s*(\d{1,2})\s*\/\s*(\d{1,2})/i.exec(String(s || '')); return m ? `${+m[1]}/${+m[2]}` : ''; };
 const palavrasDesc = s => new Set(norm(s).replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !RULE_STOP.has(w) && !/^(recebid|enviad|transf|pix$)/.test(w)));
 const ruleKey = s => norm(s).replace(/\d+/g, ' ').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !RULE_STOP.has(w)).slice(0, 3).join(' ');
 // "impressão digital" de um lançamento para não importar duas vezes: data + valor + descrição INTEIRA
@@ -1968,9 +1969,11 @@ const normRows = imp => {
   const repetidoNoLote = (fp, file) => { const m = noLote[fp] ||= {}; m[file] = (m[file] || 0) + 1; const outros = Math.max(0, ...Object.entries(m).filter(([f]) => f !== file).map(([, n]) => n)); return m[file] <= outros; };
   // Open Finance x extrato já importado: o mesmo lançamento vem escrito de outro jeito ("Transferência Recebida|FULANO" x "Transferência recebida pelo Pix FULANO")
   // e muitos extratos antigos não têm o banco anotado. Mesmo valor, data até 2 dias de diferença e uma palavra do nome em comum = o mesmo lançamento
-  const anteriores = {}; Object.values(d.months).flat().filter(t => !String(t.extId || '').startsWith('pg:')).forEach(t => (anteriores[Math.abs(r2(t.valor)).toFixed(2)] ||= []).push({dt:t.buyDate || t.data, b:bancoDe(t) || '', w:palavrasDesc(t.desc), card:!!(t.cardId || t.viaCartao)}));
-  const parecido = r => { if (!r.extId) return false; const l = anteriores[Math.abs(r2(r.valor)).toFixed(2)]; if (!l) return false; const w = palavrasDesc(r.desc);
-    const i = l.findIndex(x => (r.origem === 'cartao') === x.card && (!x.b || !r.banco || x.b === r.banco) && Math.abs((parseISO(x.dt) - parseISO(r.data)) / 864e5) <= 2 && (!w.size || [...w].some(p => x.w.has(p))));
+  const anteriores = {}; Object.values(d.months).flat().filter(t => !String(t.extId || '').startsWith('pg:')).forEach(t => (anteriores[Math.abs(r2(t.valor)).toFixed(2)] ||= []).push({dt:t.buyDate || t.data, b:bancoDe(t) || '', w:palavrasDesc(t.desc), card:!!(t.cardId || t.viaCartao), pr:numParcela(t.desc), venc:(t.cardId || t.viaCartao) ? t.data : ''}));
+  const parecido = r => { if (!r.extId) return false; const l = anteriores[Math.abs(r2(r.valor)).toFixed(2)]; if (!l) return false; const w = palavrasDesc(r.desc), pr = numParcela(r.desc);
+    // parcela do cartão: a data da compra vem diferente no PDF e na Pluggy; vale o número da parcela (3/8) e a fatura
+    const i = l.findIndex(x => (r.origem === 'cartao') === x.card && (!x.b || !r.banco || x.b === r.banco) && (!w.size || [...w].some(p => x.w.has(p)))
+      && (pr && x.pr ? pr === x.pr && (!r.venc || !x.venc || r.venc.slice(0, 7) === x.venc.slice(0, 7)) : Math.abs((parseISO(x.dt) - parseISO(r.data)) / 864e5) <= 2));
     if (i < 0) return false; l.splice(i, 1); return true; };
   rows.sort((a, b) => a.data.localeCompare(b.data)).forEach(r => { const fp = fpOf(r.data, r.valor, r.desc); if (ign.has(fp) || jaExiste(r) || parecido(r)) { dup++; if (r.juros) patch[fp] = r.juros; return; }
     if (repetidoNoLote(fp, r.file)) { dup++; return; }
@@ -4450,16 +4453,30 @@ function pgDesde(acc, banco, card){
   const ate = pgCfg()?.contas?.[acc.id]?.ate; if (ate) return somaDias(ate, -10);
   const meus = allTx().filter(t => card ? t.cardId === card.id : (!t.cardId && !t.viaCartao && bancoDe(t) === banco)).map(t => t.buyDate || t.data).filter(x => x <= TODAY).sort();
   return meus.length ? somaDias(meus[meus.length - 1], 1) : somaDias(TODAY, -90); }
+/* em qual fatura cai a parcela i de n: se a mesma compra já está numa fatura em PDF (mesmo valor, mesmo nome, parcela j/n), segue o que o banco fez
+   (fatura da parcela j + (i − j) meses). Senão, pela data da compra. Assim compra feita no dia do fechamento cai onde o banco colocou */
+function vencParcela(c, compra, i, n, desc, valor){ const w = palavrasDesc(desc); let ref = null, j = 0;
+  // compra no próprio dia do fechamento: o banco põe na fatura seguinte (visto nas faturas do Nubank)
+  const base = +compra.slice(8) === +c.fecha ? addMonthsISO(dueDateFor(c, compra), 1, c.vence) : dueDateFor(c, compra), esperado = k => addMonthsISO(base, k - 1, c.vence).slice(0, 7);
+  allTx().forEach(t => { if (t.cardId !== c.id || String(t.extId || '').startsWith('pg:') || Math.abs(Math.abs(t.valor) - Math.abs(valor)) > .02) return;
+    const m = /parcela\s*(\d{1,2})\s*\/\s*(\d{1,2})/i.exec(t.desc); if (!m || +m[2] !== n || ![...w].some(p => palavrasDesc(t.desc).has(p))) return;
+    if (Math.abs(mesesEntre(esperado(+m[1]), t.data.slice(0, 7))) > 1) return;   // outra compra de mesmo valor (outra viagem, outro pedido): não serve de referência
+    if (+m[1] > j) { j = +m[1]; ref = t; } });
+  return ref ? addMonthsISO(ref.data.slice(0, 7) + '-01', i - j, c.vence) : addMonthsISO(base, i - 1, c.vence); }
 // a conta da Pluggy no formato de um extrato importado
 function pgArquivo(acc, txs, banco, card){
   const cartao = acc.type === 'CREDIT';
   // a Pluggy separa com "|" ("Transferência Recebida|FULANO"): vira " - ", como nos extratos, para o app achar o nome da pessoa do Pix
-  const rows = txs.filter(t => t && t.status !== 'PENDING' && t.id).map(t => { const cm = t.creditCardMetadata || {}, desc0 = String(t.description || t.descriptionRaw || 'Lançamento').replace(/\s*\|\s*/g, ' - ').trim();
-    const parc = +cm.totalInstallments > 1 && +cm.installmentNumber && !/parcela\s*\d+\s*\/\s*\d+/i.test(desc0) ? ` - Parcela ${+cm.installmentNumber}/${+cm.totalInstallments}` : '';
-    const posted = String(t.date || '').slice(0, 10), data = cartao && /^\d{4}-\d{2}-\d{2}/.test(cm.purchaseDate || '') ? cm.purchaseDate.slice(0, 10) : posted, amt = +t.amount || 0, cat = String(t.category || '');
+  const rows = txs.filter(t => t && t.status !== 'PENDING' && t.id).map(t => { const cm = t.creditCardMetadata || {}, nI = +cm.installmentNumber || 0, nT = +cm.totalInstallments || 0;
+    // "SHOPEE 9/10" vira "SHOPEE - Parcela 9/10" (sem repetir o número)
+    const desc0 = String(t.description || t.descriptionRaw || 'Lançamento').replace(/\s*\|\s*/g, ' - ').trim().replace(nT > 1 ? /\s+\d{1,2}\s*\/\s*\d{1,2}$/ : /$^/, '');
+    const parc = nT > 1 && nI && !/parcela\s*\d+\s*\/\s*\d+/i.test(desc0) ? ` - Parcela ${nI}/${nT}` : '';
+    const posted = String(t.date || '').slice(0, 10), compra = /^\d{4}-\d{2}-\d{2}/.test(cm.purchaseDate || '') ? cm.purchaseDate.slice(0, 10) : '', data = cartao && compra ? compra : posted, amt = +t.amount || 0, cat = String(t.category || '');
+    // fatura de uma parcela: a da compra + (número da parcela − 1) meses. A data que a Pluggy manda para parcela não diz a fatura certa
+    const venc = cartao && card ? (nT > 1 && nI && compra ? vencParcela(card, compra, nI, nT, desc0, -amt) : posted ? dueDateFor(card, posted) : null) : null;
     // cartão: na Pluggy, gasto é positivo e pagamento/estorno é negativo. No app, gasto do cartão é negativo
     const valor = cartao ? -amt : t.type === 'DEBIT' ? -Math.abs(amt) : t.type === 'CREDIT' ? Math.abs(amt) : amt;
-    return {data, desc:desc0 + parc, valor:r2(valor), assinado:true, extId:'pg:' + t.id, ...(cartao && card && posted ? {venc:dueDateFor(card, posted)} : {}),
+    return {data, desc:desc0 + parc, valor:r2(valor), assinado:true, extId:'pg:' + t.id, ...(venc ? {venc} : {}),
       ...(cartao && amt < 0 && (/credit card payment|pagamento de fatura|bill payment/i.test(cat) || RE_PAG_CARTAO.test(norm(desc0))) ? {pagFat:true} : {}),
       ...(!cartao && /same person|mesma titularidade/i.test(cat) ? {minha:true} : {})}; })
     .filter(r => r.valor && /^\d{4}-\d{2}-\d{2}$/.test(r.data));
@@ -4476,14 +4493,25 @@ async function pgImportar(f, card, accId){
   S.imp = {...imp, rows:duv.map((r, i) => ({...r, i})), dup:0, open:false, stage:'review', pgConta:accId}; return 'revisar'; }
 /* lançamentos que vieram do Open Finance e que já estavam salvos por um extrato (descrição escrita de outro jeito): sai o do Open Finance.
    Na próxima sincronização ele não volta, porque a checagem de repetidos (normRows) usa a mesma regra */
-async function pgLimparRepetidos(){ const all = allTx(), ehPg = t => String(t.extId || '').startsWith('pg:'), idx = {}, tirar = new Set();
-  all.filter(t => !ehPg(t)).forEach(t => (idx[Math.abs(r2(t.valor)).toFixed(2)] ||= []).push({t, w:palavrasDesc(t.desc)}));
-  all.filter(ehPg).forEach(t => { const l = idx[Math.abs(r2(t.valor)).toFixed(2)]; if (!l) return; const w = palavrasDesc(t.desc), card = !!(t.cardId || t.viaCartao), b = bancoDe(t) || '';
-    const i = l.findIndex(x => !!(x.t.cardId || x.t.viaCartao) === card && (!bancoDe(x.t) || !b || bancoDe(x.t) === b) && Math.abs((parseISO(x.t.buyDate || x.t.data) - parseISO(t.buyDate || t.data)) / 864e5) <= 2 && (!w.size || [...w].some(p => x.w.has(p))));
+async function pgLimparRepetidos(){ const ehPg = t => String(t.extId || '').startsWith('pg:'), mud = new Set();
+  // 1) parcelas do cartão que entraram na fatura errada (versão anterior) e descrição com o número repetido ("SHOPEE 9/10 - Parcela 9/10")
+  Object.entries(S.months).forEach(([k, l]) => l.forEach(t => { if (!ehPg(t) || !t.cardId || !t.buyDate) return; const pr = numParcela(t.desc), c = cardOf(t.cardId); if (!pr || !c) return;
+    const desc = t.desc.replace(/\s+\d{1,2}\s*\/\s*\d{1,2}(?= - Parcela)/, ''), [pi, pn] = pr.split('/').map(Number), venc = vencParcela(c, t.buyDate, pi, pn, desc, t.valor);
+    if (desc === t.desc && venc === t.data) return; const n = {...t, desc, data:venc}, k2 = venc.slice(0, 7);
+    S.months[k] = S.months[k].filter(x => x.id !== t.id); S.months[k2] = [...(S.months[k2] || []), n]; mud.add(k); mud.add(k2); }));
+  // 2) o que entrou pelo Open Finance e já estava salvo por um extrato/fatura: sai o do Open Finance (parcela: vale o número dela e a fatura)
+  const all = allTx(), idx = {}, tirar = new Set();
+  all.filter(t => !ehPg(t)).forEach(t => (idx[Math.abs(r2(t.valor)).toFixed(2)] ||= []).push({t, w:palavrasDesc(t.desc), pr:numParcela(t.desc)}));
+  all.filter(ehPg).forEach(t => { const l = idx[Math.abs(r2(t.valor)).toFixed(2)]; if (!l) return; const w = palavrasDesc(t.desc), pr = numParcela(t.desc), card = !!(t.cardId || t.viaCartao), b = bancoDe(t) || '';
+    const i = l.findIndex(x => !!(x.t.cardId || x.t.viaCartao) === card && (!bancoDe(x.t) || !b || bancoDe(x.t) === b) && (!w.size || [...w].some(p => x.w.has(p)))
+      && (card && pr && x.pr ? pr === x.pr && x.t.data.slice(0, 7) === t.data.slice(0, 7) : Math.abs((parseISO(x.t.buyDate || x.t.data) - parseISO(t.buyDate || t.data)) / 864e5) <= 2));
     if (i >= 0) { l.splice(i, 1); tirar.add(t.id); } });
-  if (!tirar.size) return 0; const mud = new Set();
   Object.entries(S.months).forEach(([k, l]) => { const n = l.filter(t => !tirar.has(t.id)); if (n.length !== l.length) { S.months[k] = n; mud.add(k); } });
-  await Promise.all([...mud].map(k => writeMonth(k, S.months[k]))); return tirar.size; }
+  await Promise.all([...mud].map(k => writeMonth(k, S.months[k])));
+  // 3) saldo zerado que veio do MeuPluggy (o saldo não é informado por lá): volta a valer o que o app calcula
+  const sz = Object.entries(S.perfil?.saldos || {}).filter(([, s]) => s?.fonte === 'openfinance' && +s.valor === 0).map(([b]) => b);
+  if (sz.length) await mudaPerfil(p => sz.forEach(b => delete p.saldos[b]));
+  return tirar.size; }
 async function pgSincronizar(manual, continuar){
   const cfg = pgCfg();
   if (!window.FAD_LOCAL || S.demo || !S.ready || PG.rodando) return;
@@ -4500,7 +4528,8 @@ async function pgSincronizar(manual, continuar){
       const accs = (await pgFetch('/accounts?itemId=' + encodeURIComponent(it.id), cfg)).results || [];
       for (const acc of accs) {
         const banco = it.banco || pgBancoDe(acc, item) || 'Banco', cartao = acc.type === 'CREDIT', card = cartao ? await pgCartao(acc, banco) : null;
-        if (!cartao && acc.balance != null && isFinite(+acc.balance)) await mudaPerfil(p => { (p.saldos ||= {})[banco] = {valor:r2(+acc.balance), data:TODAY, fonte:'openfinance'}; delete p.saldo; });
+        // pelo MeuPluggy o saldo costuma vir 0 (não informado): saldo zero da Pluggy não apaga o saldo que o app já sabe
+        if (!cartao && acc.balance != null && isFinite(+acc.balance) && +acc.balance !== 0) await mudaPerfil(p => { (p.saldos ||= {})[banco] = {valor:r2(+acc.balance), data:TODAY, fonte:'openfinance'}; delete p.saldo; });
         const f = pgArquivo(acc, await pgTransacoes(acc.id, pgDesde(acc, banco, card), cfg), banco, card);
         let r = 'ok'; if (f.rows.length) { const nChat = S.chat.length; r = await pgImportar(f, card, acc.id); if (r !== 'revisar') S.chat.splice(nChat); }
         if (r === 'revisar') { pendente = banco; break; }
