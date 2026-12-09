@@ -2013,9 +2013,10 @@ function localGuess(r, d){
   if (r.origem !== 'cartao' && (r.minha || ehMinhaTransf(r.desc, d))) return {tipo:'ignorar', destino:'pessoal', cat:'', conf:.95, minhaTransf:true};   // Pix/TED com o próprio nome = entre minhas contas (o Open Finance também avisa)
   const ac = r.origem !== 'cartao' ? acertoDoPix(r, d) : null; if (ac) return ac;   // Pix para/de quem mora comigo no valor do acerto da casa
   // conta de passagem (ex.: caixa do poker): o que entra e sai dos amigos não é renda nem gasto; fica na categoria Poker só o resultado (entrou abate, saiu soma)
+  // conta de passagem primeiro: quem me deve também pode jogar poker, e o Pix do jogo não é devolução
+  if (r.origem !== 'cartao' && ehPassagem(r.banco, d) && !ehPagCartaoTexto(n)) return {tipo:'despesa', destino:'pessoal', cat:'poker', conf:.95, ...(r.valor > 0 ? {credito:true} : {})};
   // Pix de quem me deve um empréstimo: é a devolução (não é renda)
   if (r.origem !== 'cartao' && r.valor > 0 && ehRecebido(r.desc)) { const p = pagadorDe(r.desc), e = p && !p.empresa ? emprestimoDe(p.k, d) : null; if (e && e.falta >= .01) return {tipo:'emprestimo', destino:'pessoal', cat:'emprestimo', conf:.95, devedor:e.nome}; }
-  if (r.origem !== 'cartao' && ehPassagem(r.banco, d) && !ehPagCartaoTexto(n)) return {tipo:'despesa', destino:'pessoal', cat:'poker', conf:.95, ...(r.valor > 0 ? {credito:true} : {})};
   if (r.origem === 'cartao' && r.pagFat) return {tipo:'ignorar', destino:'pessoal', cat:'', conf:.95};   // pagamento da fatura dentro do cartão (marcado pelo Open Finance)
   if (r.valor < 0 && (!rule || (rule.tipo === 'despesa' && rule.destino !== 'casa'))) {   // delivery e posto têm categoria própria
     if (RE_DELIVERY.test(n)) return {tipo:'despesa', destino:'pessoal', cat:'delivery', conf:.92};
