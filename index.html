@@ -1006,6 +1006,39 @@ a{color:var(--me)}
   .row .val[style*="min-width"]{min-width:0 !important}
 }
 .only-m{display:none}
+/* ---------- celular: barra embaixo (perto do dedão), cabeçalho curto, janelas que sobem de baixo ---------- */
+.tabbar{display:none}
+@media (max-width:820px){
+  .side{display:none}
+  .app{padding-top:max(8px,env(safe-area-inset-top,0px));padding-bottom:calc(84px + env(safe-area-inset-bottom,0px))}
+  .main{gap:12px}
+  .top{position:sticky;top:max(6px,env(safe-area-inset-top,0px));z-index:30;padding:6px 8px;border-radius:16px}
+  .top .btn[data-act="add"],.top .only-m{display:none !important}
+  .tabbar{display:grid;grid-template-columns:repeat(5,1fr);align-items:end;position:fixed;left:0;right:0;bottom:0;z-index:40;background:var(--surface);border-top:1px solid var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom,0px));box-shadow:0 -8px 24px -18px rgba(0,0,0,.5)}
+  .tabbar a,.tabbar button{display:flex;flex-direction:column;align-items:center;gap:3px;min-height:52px;justify-content:center;font-size:11px;color:var(--muted);text-decoration:none;background:none;border:0;position:relative;border-radius:12px}
+  .tabbar .ic{width:23px;height:23px}
+  .tabbar .on{color:var(--me);font-weight:600}
+  .tabbar .mais{color:#fff;background:var(--me);border-radius:50%;width:58px;height:58px;min-height:0;margin:-24px auto 0;box-shadow:0 10px 22px -10px var(--me)}
+  .tabbar .mais .ic{width:28px;height:28px}
+  .tabbar .badge{position:absolute;top:4px;right:calc(50% - 22px);background:var(--partner);color:#fff;font-size:10px;border-radius:9px;padding:0 5px;line-height:16px}
+  /* janelas sobem de baixo e cabem na tela; campo com letra 16 px não faz o iPhone dar zoom */
+  .overlay{align-items:flex-end;padding:0}
+  .modal{max-width:none;border-radius:22px 22px 0 0;max-height:92vh;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px))}
+  input,select,textarea{font-size:16px !important}
+  .modal{overflow-x:hidden}
+  .modal .mfoot{flex-wrap:wrap;gap:8px}
+  .modal .mfoot .btn{flex:1 1 40%;justify-content:center;min-height:44px;margin:0}
+  /* lançamento: uma linha só, toque nela para editar (excluir fica dentro) */
+  .tx{grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:10px 2px;cursor:pointer}
+  .tx .d{grid-column:1/-1;margin:0;font-size:11.5px}
+  .tx .acts{display:none}
+  .tx .ds small .tag{font-size:10.5px}
+  .vtabs{position:sticky;top:calc(max(6px,env(safe-area-inset-top,0px)) + 58px);z-index:20}
+}
+.maisgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.maisgrid button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 6px;border:1px solid var(--line);border-radius:16px;background:var(--surface-2);font-size:13px;position:relative}
+.maisgrid .ic{width:24px;height:24px;color:var(--me)}
+.maisgrid .badge{position:absolute;top:6px;right:8px;background:var(--partner);color:#fff;font-size:10px;border-radius:9px;padding:0 5px;line-height:16px}
 </style>
 
 <div class="app" id="app">
@@ -1016,6 +1049,7 @@ a{color:var(--me)}
     <section id="view"></section>
   </main>
 </div>
+<nav class="tabbar" id="tabbar" aria-label="Navegação"></nav>
 <div class="overlay" id="overlay"><div class="modal" id="modal" role="dialog" aria-modal="true"></div></div>
 <input type="file" id="fileIn" multiple accept=".ofx,.qfx,.csv,.txt,.pdf" hidden>
 
@@ -1195,7 +1229,7 @@ function render(){
   TICK++;
   { const n = new Date(); if (iso(n) !== TODAY) { const mesAntes = TODAY.slice(0, 7); NOW = n; TODAY = iso(n); if (S.mes === mesAntes) S.mes = TODAY.slice(0, 7); } else NOW = n; }
   document.documentElement.dataset.theme = S.theme || document.documentElement.dataset.theme || '';
-  renderSide(); renderTop(); renderBanner();
+  renderSide(); renderTop(); renderBanner(); renderTabbar();
   if (S.lanTipoInicial !== undefined) { S.lanTipo = S.lanTipoInicial; delete S.lanTipoInicial; }
   if (S.view in VIEW_ANTIGA) S.view = abrirView(S.view);
   const v = {visao:vVisao, lancamentos:vLancamentos, limites:vLimites, cartoes:vCartoes, investimentos:vInvest, metas:vMetas, saude:vSaude, casa:vCasa, assistente:vAssist, cultura:vCultura, ajustes:vAjustes}[S.view];
@@ -1216,6 +1250,16 @@ function renderSide(){
     <div class="theme">${I('sun')}Tema<div class="seg2"><button data-act="theme" data-v="light" class="${curTheme() === 'light' ? 'on' : ''}" aria-label="Claro">${I('sun')}</button><button data-act="theme" data-v="dark" class="${curTheme() === 'dark' ? 'on' : ''}" aria-label="Escuro">${I('moon')}</button></div></div>
     <div class="who">${d.uid ? avatar(d.uid) : '<span class="av">?</span>'}<div><b>${esc(S.demo ? 'Exemplo' : (S.profiles[S.uid]?.name || 'Você'))}</b><small><i class="dot" style="background:var(--warn)"></i>Seu fluxo é só seu</small></div></div>`;
 }
+/* celular: 4 destinos + o botão de lançar no meio. O resto das telas fica em "Mais" */
+const MAIS_TELAS = [['cartoes', 'card', 'Cartões'], ['investimentos', 'trend', 'Investimentos'], ['metas', 'flag', 'Metas'], ['limites', 'pulse', 'Limites'], ['saude', 'heart', 'Saúde'], ['assistente', 'spark', 'Assistente'], ['ajustes', 'cog', 'Ajustes']];
+function renderTabbar(){ const el = $('#tabbar'); if (!el) return;
+  const doubts = S.imp?.rows?.filter(r => r.pergunta && !r.ok).length || 0, noMais = MAIS_TELAS.some(([v]) => v === S.view);
+  const a = (v, ic, label) => `<a href="#${v}" class="${S.view === v ? 'on' : ''}" ${S.view === v ? 'aria-current="page"' : ''}>${I(ic)}<span>${label}</span></a>`;
+  el.innerHTML = `${a('visao', 'grid', 'Início')}${a('lancamentos', 'flow', 'Lançamentos')}<button class="mais" data-act="add" aria-label="Lançar">${I('plus')}</button>${a('casa', 'home', 'Casa')}
+    <button data-act="maismenu" class="${noMais ? 'on' : ''}">${I('dots')}<span>Mais</span>${doubts ? `<span class="badge">${doubts}</span>` : ''}</button>`; }
+// celular: tocar numa linha de lançamento abre a edição (os botões pequenos de editar/excluir ficam escondidos)
+document.addEventListener('click', e => { if (!matchMedia('(max-width:820px)').matches || e.target.closest('button,a,input,select,label,textarea')) return;
+  const tx = e.target.closest('.tx'); if (tx) tx.querySelector('[data-act^="ed"]')?.click(); });
 const curTheme = () => document.documentElement.dataset.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
 function renderTop(){
   const [y, m] = S.mes.split('-').map(Number), d = D();
@@ -3867,6 +3911,13 @@ function divididosHTML(d){ const gs = grupos(d).slice().sort((a, b) => b.ini.loc
 function amigosNoMes(k, d = D()){ const l = (d.months?.[k] || []), recebido = r2(-sum(l.filter(t => t.grupo), t => t.valor)), aReceber = r2(-sum(l.filter(t => t.aReceberDe), t => t.valor)), total = r2(recebido + aReceber);
   const real = r2(totaisMes(k, d).saidas), cheio = r2(real + total);   // todas as despesas do mês (casa, contas, dia a dia, fatura)
   return {recebido, aReceber, total, real, cheio}; }
+// celular: "Mais" abre as outras telas num quadro de botões grandes
+ACT.maismenu = () => { const doubts = S.imp?.rows?.filter(r => r.pergunta && !r.ok).length || 0;
+  openModal(`<h3>Mais</h3><div class="maisgrid">${MAIS_TELAS.map(([v, ic, l]) => `<button data-act="maisgo" data-v="${v}">${I(ic)}<span>${l}</span>${v === 'assistente' && doubts ? `<span class="badge">${doubts}</span>` : ''}</button>`).join('')}
+    <button data-act="maistema">${I(curTheme() === 'dark' ? 'sun' : 'moon')}<span>${curTheme() === 'dark' ? 'Tema claro' : 'Tema escuro'}</span></button></div>
+    <div class="mfoot"><button type="button" class="btn ghost" data-act="close">Fechar</button></div>`); };
+ACT.maisgo = el => { closeModal(); location.hash = el.dataset.v; };
+ACT.maistema = () => { closeModal(); ACT.theme({dataset:{v:curTheme() === 'dark' ? 'light' : 'dark'}}); };
 ACT.grupoadd = () => guard() && dividirModal(null);
 ACT.grupoed = el => guard() && dividirModal(grupos().find(g => g.id === el.dataset.id));
 ACT.grupover = el => { S.grupoAberto = S.grupoAberto === el.dataset.id ? null : el.dataset.id; render(); };
