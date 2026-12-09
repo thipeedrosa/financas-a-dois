@@ -1156,6 +1156,8 @@ const fmtD = s => { const [, m, d] = s.split('-'); return `${+d} ${MES3[+m-1].to
 const NORMC = new Map();   // as mesmas descrições se repetem muito: guarda o texto já limpo
 const norm = s => { s = String(s || ''); let v = NORMC.get(s); if (v !== undefined) return v; v = s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); if (NORMC.size > 30000) NORMC.clear(); NORMC.set(s, v); return v; };
 const RULE_STOP = new Set('transferencia transferencias transf enviada enviado recebida recebido pelo pela pix ted doc compra debito credito pagamento pagto efetuado realizado boleto via para com das dos agencia conta banco pagamentos instituicao'.split(' '));
+// palavras que identificam um lançamento (nome da pessoa ou da loja), sem "transferência", "recebida", "pix"...: para achar o mesmo lançamento escrito de outro jeito
+const palavrasDesc = s => new Set(norm(s).replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !RULE_STOP.has(w) && !/^(recebid|enviad|transf|pix$)/.test(w)));
 const ruleKey = s => norm(s).replace(/\d+/g, ' ').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length > 2 && !RULE_STOP.has(w)).slice(0, 3).join(' ');
 // "impressão digital" de um lançamento para não importar duas vezes: data + valor + descrição INTEIRA
 // (antes eram só 14 letras, e "Transferência enviada pelo Pix Fulano" se confundia com "Transferência recebida pelo Pix Beltrano")
@@ -1325,7 +1327,7 @@ function renderSide(){
     <div class="who">${d.uid ? avatar(d.uid) : '<span class="av">?</span>'}<div><b>${esc(S.demo ? 'Exemplo' : (S.profiles[S.uid]?.name || 'Você'))}</b><small><i class="dot" style="background:var(--warn)"></i>Seu fluxo é só seu</small></div></div>`;
 }
 /* celular: 4 destinos + o botão de lançar no meio. O resto das telas fica em "Mais" */
-const MAIS_TELAS = [['cartoes', 'card', 'Cartões'], ['investimentos', 'trend', 'Investimentos'], ['metas', 'flag', 'Metas'], ['limites', 'pulse', 'Limites'], ['saude', 'heart', 'Saúde'], ['assistente', 'spark', 'Assistente'], ['ajustes', 'cog', 'Ajustes']];
+const MAIS_TELAS = [['openfinance', 'refresh', 'Open Finance'], ['cartoes', 'card', 'Cartões'], ['investimentos', 'trend', 'Investimentos'], ['metas', 'flag', 'Metas'], ['limites', 'pulse', 'Limites'], ['saude', 'heart', 'Saúde'], ['assistente', 'spark', 'Assistente'], ['ajustes', 'cog', 'Ajustes']];
 function renderTabbar(){ const el = $('#tabbar'); if (!el) return;
   const doubts = S.imp?.rows?.filter(r => r.pergunta && !r.ok).length || 0, noMais = MAIS_TELAS.some(([v]) => v === S.view);
   const a = (v, ic, label) => `<a href="#${v}" class="${S.view === v ? 'on' : ''}" ${S.view === v ? 'aria-current="page"' : ''}>${I(ic)}<span>${label}</span></a>`;
@@ -1585,6 +1587,7 @@ function vCinema(){
 function vAjustes(){
   const d = D(), me = d.uid, pa = partnerId(d), ms = members(d);
   return `<div class="grid">
+    ${window.FAD_LOCAL ? pluggyCardHTML() : ''}
     <article class="card c6"><div class="ch"><h2>Minha renda ${I('lock')}</h2></div>
       <p class="note">Usada para calcular o saldo previsto quando você ainda não lançou o salário do mês. Só você vê.</p>
       <div class="big b3" style="margin:6px 0 12px">${big(+(d.perfil?.renda || 0))}</div><button class="btn sm ghost" data-act="renda">${I('edit')} Alterar renda</button>
@@ -1601,7 +1604,6 @@ function vAjustes(){
     <article class="card c6"><div class="ch"><h2>Contas fixas da casa</h2><span class="grow"></span><button class="btn sm ghost" data-act="addconta" data-esc="c">${I('plus')} Conta</button></div>
       <div class="rows">${(d.contas || []).map(c => `<div class="row"><span class="nm">${esc(c.nome)}<small>dia ${pad(c.dia)} · paga: ${esc(firstName(c.pagaPor))}</small></span><span class="val">${money(+c.valor)}</span><span class="acts"><button data-act="edconta" data-esc="c" data-id="${esc(c.id)}" aria-label="Editar">${I('edit')}</button></span></div>`).join('') || '<div class="note">Aluguel, condomínio, luz, internet...</div>'}</div></article>
     ${ajustesExtra(d)}
-    ${window.FAD_LOCAL ? pluggyCardHTML() : ''}
     ${window.fadExtratos ? extratosCardHTML() : ''}
     ${window.fadBackup ? backupCardHTML() : ''}
     <article class="card c12"><div class="ch"><h2>Transferências entre minhas contas ${I('lock')}</h2></div>
@@ -1964,7 +1966,13 @@ const normRows = imp => {
   // Dentro do MESMO arquivo, duas linhas iguais continuam sendo duas compras
   const noLote = {};
   const repetidoNoLote = (fp, file) => { const m = noLote[fp] ||= {}; m[file] = (m[file] || 0) + 1; const outros = Math.max(0, ...Object.entries(m).filter(([f]) => f !== file).map(([, n]) => n)); return m[file] <= outros; };
-  rows.sort((a, b) => a.data.localeCompare(b.data)).forEach(r => { const fp = fpOf(r.data, r.valor, r.desc); if (ign.has(fp) || jaExiste(r)) { dup++; if (r.juros) patch[fp] = r.juros; return; }
+  // Open Finance x extrato já importado: o mesmo lançamento vem escrito de outro jeito ("Transferência Recebida|FULANO" x "Transferência recebida pelo Pix FULANO")
+  // e muitos extratos antigos não têm o banco anotado. Mesmo valor, data até 2 dias de diferença e uma palavra do nome em comum = o mesmo lançamento
+  const anteriores = {}; Object.values(d.months).flat().filter(t => !String(t.extId || '').startsWith('pg:')).forEach(t => (anteriores[Math.abs(r2(t.valor)).toFixed(2)] ||= []).push({dt:t.buyDate || t.data, b:bancoDe(t) || '', w:palavrasDesc(t.desc), card:!!(t.cardId || t.viaCartao)}));
+  const parecido = r => { if (!r.extId) return false; const l = anteriores[Math.abs(r2(r.valor)).toFixed(2)]; if (!l) return false; const w = palavrasDesc(r.desc);
+    const i = l.findIndex(x => (r.origem === 'cartao') === x.card && (!x.b || !r.banco || x.b === r.banco) && Math.abs((parseISO(x.dt) - parseISO(r.data)) / 864e5) <= 2 && (!w.size || [...w].some(p => x.w.has(p))));
+    if (i < 0) return false; l.splice(i, 1); return true; };
+  rows.sort((a, b) => a.data.localeCompare(b.data)).forEach(r => { const fp = fpOf(r.data, r.valor, r.desc); if (ign.has(fp) || jaExiste(r) || parecido(r)) { dup++; if (r.juros) patch[fp] = r.juros; return; }
     if (repetidoNoLote(fp, r.file)) { dup++; return; }
     const k1 = r.data.slice(0, 7) + '|' + Math.abs(r2(r.valor)) + '|' + descChave(r.desc); if (r.origem === 'conta' && dia1[k1] > 0) { dia1[k1]--; dup++; return; }
     out.push({...r, fp, i:out.length}); });
@@ -3990,7 +3998,9 @@ ACT.maismenu = () => { const doubts = S.imp?.rows?.filter(r => r.pergunta && !r.
   openModal(`<h3>Mais</h3><div class="maisgrid">${MAIS_TELAS.map(([v, ic, l]) => `<button data-act="maisgo" data-v="${v}">${I(ic)}<span>${l}</span>${v === 'assistente' && doubts ? `<span class="badge">${doubts}</span>` : ''}</button>`).join('')}
     <button data-act="maistema">${I(curTheme() === 'dark' ? 'sun' : 'moon')}<span>${curTheme() === 'dark' ? 'Tema claro' : 'Tema escuro'}</span></button></div>
     <div class="mfoot"><button type="button" class="btn ghost" data-act="close">Fechar</button></div>`); };
-ACT.maisgo = el => { closeModal(); location.hash = el.dataset.v; };
+ACT.maisgo = el => { closeModal(); const v = el.dataset.v;
+  if (v === 'openfinance') { location.hash = 'ajustes'; setTimeout(() => document.getElementById('openfinance')?.scrollIntoView({block:'start', behavior:'smooth'}), 150); return; }   // atalho: o quadro do Open Finance fica em Ajustes
+  location.hash = v; };
 ACT.maistema = () => { closeModal(); ACT.theme({dataset:{v:curTheme() === 'dark' ? 'light' : 'dark'}}); };
 ACT.grupoadd = () => guard() && dividirModal(null);
 ACT.grupoed = el => guard() && dividirModal(grupos().find(g => g.id === el.dataset.id));
@@ -4443,7 +4453,8 @@ function pgDesde(acc, banco, card){
 // a conta da Pluggy no formato de um extrato importado
 function pgArquivo(acc, txs, banco, card){
   const cartao = acc.type === 'CREDIT';
-  const rows = txs.filter(t => t && t.status !== 'PENDING' && t.id).map(t => { const cm = t.creditCardMetadata || {}, desc0 = String(t.description || t.descriptionRaw || 'Lançamento').trim();
+  // a Pluggy separa com "|" ("Transferência Recebida|FULANO"): vira " - ", como nos extratos, para o app achar o nome da pessoa do Pix
+  const rows = txs.filter(t => t && t.status !== 'PENDING' && t.id).map(t => { const cm = t.creditCardMetadata || {}, desc0 = String(t.description || t.descriptionRaw || 'Lançamento').replace(/\s*\|\s*/g, ' - ').trim();
     const parc = +cm.totalInstallments > 1 && +cm.installmentNumber && !/parcela\s*\d+\s*\/\s*\d+/i.test(desc0) ? ` - Parcela ${+cm.installmentNumber}/${+cm.totalInstallments}` : '';
     const posted = String(t.date || '').slice(0, 10), data = cartao && /^\d{4}-\d{2}-\d{2}/.test(cm.purchaseDate || '') ? cm.purchaseDate.slice(0, 10) : posted, amt = +t.amount || 0, cat = String(t.category || '');
     // cartão: na Pluggy, gasto é positivo e pagamento/estorno é negativo. No app, gasto do cartão é negativo
@@ -4463,6 +4474,16 @@ async function pgImportar(f, card, accId){
   if (!duv.length) { await saveImport(); return 'ok'; }
   if (certos.length) { imp.rows = certos; await saveImport(); }
   S.imp = {...imp, rows:duv.map((r, i) => ({...r, i})), dup:0, open:false, stage:'review', pgConta:accId}; return 'revisar'; }
+/* lançamentos que vieram do Open Finance e que já estavam salvos por um extrato (descrição escrita de outro jeito): sai o do Open Finance.
+   Na próxima sincronização ele não volta, porque a checagem de repetidos (normRows) usa a mesma regra */
+async function pgLimparRepetidos(){ const all = allTx(), ehPg = t => String(t.extId || '').startsWith('pg:'), idx = {}, tirar = new Set();
+  all.filter(t => !ehPg(t)).forEach(t => (idx[Math.abs(r2(t.valor)).toFixed(2)] ||= []).push({t, w:palavrasDesc(t.desc)}));
+  all.filter(ehPg).forEach(t => { const l = idx[Math.abs(r2(t.valor)).toFixed(2)]; if (!l) return; const w = palavrasDesc(t.desc), card = !!(t.cardId || t.viaCartao), b = bancoDe(t) || '';
+    const i = l.findIndex(x => !!(x.t.cardId || x.t.viaCartao) === card && (!bancoDe(x.t) || !b || bancoDe(x.t) === b) && Math.abs((parseISO(x.t.buyDate || x.t.data) - parseISO(t.buyDate || t.data)) / 864e5) <= 2 && (!w.size || [...w].some(p => x.w.has(p))));
+    if (i >= 0) { l.splice(i, 1); tirar.add(t.id); } });
+  if (!tirar.size) return 0; const mud = new Set();
+  Object.entries(S.months).forEach(([k, l]) => { const n = l.filter(t => !tirar.has(t.id)); if (n.length !== l.length) { S.months[k] = n; mud.add(k); } });
+  await Promise.all([...mud].map(k => writeMonth(k, S.months[k]))); return tirar.size; }
 async function pgSincronizar(manual, continuar){
   const cfg = pgCfg();
   if (!window.FAD_LOCAL || S.demo || !S.ready || PG.rodando) return;
@@ -4472,6 +4493,7 @@ async function pgSincronizar(manual, continuar){
   const antes = allTx().length + (S.gastos || []).length, avisos = []; let pendente = null;
   try {
     if (window.fadBackup && PG.bkDia !== TODAY) { try { await window.fadBackup.criar('antes-do-open-finance'); PG.bkDia = TODAY; } catch (e) {} }   // uma cópia antes de mexer nos dados
+    { const n = await pgLimparRepetidos().catch(() => 0); if (n) avisos.push(`Tirei ${n} lançamento(s) que tinham entrado duas vezes (pelo Open Finance e pelo extrato).`); }
     for (const it of cfg.itens) {
       let item = null; try { item = await pgFetch('/items/' + encodeURIComponent(it.id), cfg); } catch (e) { if (e.cod !== 404) throw e; avisos.push(`Não achei a conexão ${it.banco || it.id.slice(0, 8)} na Pluggy: confira o código em Ajustes.`); continue; }
       if (/LOGIN_ERROR|OUTDATED|WAITING_USER_INPUT/.test(item?.status || '')) avisos.push(`${it.banco || 'Um banco'}: a conexão precisa ser refeita no MeuPluggy (os dados podem estar velhos).`);
@@ -4486,7 +4508,7 @@ async function pgSincronizar(manual, continuar){
       }
       if (pendente) break;
     }
-    await mudaPerfil(p => { if (p.pluggy) { p.pluggy.ultima = new Date().toISOString(); p.pluggy.erro = null; } });
+    await mudaPerfil(p => { if (p.pluggy) { if (!pendente) p.pluggy.ultima = new Date().toISOString(); p.pluggy.erro = null; } });   // com dúvida pendente, não conta como "atualizado hoje": continua depois
   } catch (e) { PG.erro = e.pg ? e.message : 'não consegui falar com a Pluggy agora'; try { await mudaPerfil(p => { if (p.pluggy) p.pluggy.erro = PG.erro; }); } catch (er) {} }
   finally { PG.rodando = false; }
   const novos = allTx().length + (S.gastos || []).length - antes;
