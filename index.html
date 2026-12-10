@@ -826,6 +826,8 @@ button.catrow:hover{background:var(--track)}
 .tres small{display:block;color:var(--text-2);font-size:12px}
 .tres b{display:block;font-size:18px;font-weight:700;margin-top:2px;white-space:nowrap}
 .explica{font-size:13px;line-height:1.5;color:var(--text-2);margin:10px 0 0}
+.frase{font-size:17px;line-height:1.5;margin:0 0 16px;padding:14px 18px;border-radius:14px;background:var(--surface);border:1px solid var(--line)}
+.guia ol{margin:8px 0 12px;padding-left:20px;line-height:1.55}.guia li{margin:4px 0}
 .explica b{color:var(--text)}
 .catrow span{font-size:13px}
 .months{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;align-items:end;height:150px;margin-top:12px;position:relative}
@@ -1323,7 +1325,8 @@ function render(){
   renderSide(); renderTop(); renderBanner(); renderTabbar();
   if (S.lanTipoInicial !== undefined) { S.lanTipo = S.lanTipoInicial; delete S.lanTipoInicial; }
   if (S.view in VIEW_ANTIGA) S.view = abrirView(S.view);
-  const v = {visao:vVisao, lancamentos:vLancamentos, limites:vLimites, cartoes:vCartoes, investimentos:vInvest, metas:vMetas, saude:vSaude, casa:vCasa, assistente:vAssist, cultura:vCultura, ajustes:vAjustes}[S.view];
+  // "Guardado": investimentos e metas na mesma tela
+  const v = {visao:vVisao, lancamentos:vLancamentos, limites:vLimites, cartoes:vCartoes, investimentos:() => vInvest() + vMetas(), metas:() => vInvest() + vMetas(), saude:vSaude, casa:vCasa, assistente:vAssist, cultura:vCultura, ajustes:vAjustes}[S.view];
   $('#view').innerHTML = v();
   if (S.view === 'assistente') { const c = $('#chatEnd'); if (c && S.scrollChat) { c.scrollIntoView({block:'end'}); S.scrollChat = false; } }
 }
@@ -1334,19 +1337,23 @@ function renderSide(){
     <div class="brand"><div class="duo">${d.uid ? avatar(d.uid) : '<span class="av">?</span>'}${pa ? avatar(pa) : '<span class="av p" title="Convide seu par">+</span>'}</div>
       <div><b>Finanças a Dois</b><small>${pa ? `${esc(firstName(d.uid))} e ${esc(firstName(pa))}` : 'Finanças em casal'}</small></div></div>
     <div class="nav-label">Meu</div>
-    <nav class="nav">${a('visao','grid','Visão geral')}${a('lancamentos','flow','Lançamentos', I('lock','lock'))}${a('cartoes','card','Cartões', I('lock','lock'))}${a('investimentos','trend','Investimentos', I('lock','lock'))}${a('metas','flag','Metas')}${a('limites','pulse','Limites', I('lock','lock'))}${a('saude','heart','Saúde financeira', I('lock','lock'))}</nav>
-    <div class="nav-label">Juntos</div>
-    <nav class="nav">${a('casa','home','Nossa casa')}${a('assistente','spark','Assistente', doubts ? `<span class="badge">${doubts}</span>` : '')}${!window.FAD_LOCAL || S.cinema.length ? a('cultura','popcorn','Cinema') : ''}${a('ajustes','cog','Ajustes')}</nav>
+    <nav class="nav">${a('visao','grid','Início')}${a('lancamentos','flow','Lançamentos', I('lock','lock'))}${a('cartoes','card','Cartões', I('lock','lock'))}${S.view === 'metas' ? a('metas','trend','Guardado', I('lock','lock')) : a('investimentos','trend','Guardado', I('lock','lock'))}</nav>
+    ${usaCasa(d) ? `<div class="nav-label">Juntos</div><nav class="nav">${a('casa','home','Nossa casa')}</nav>` : ''}
+    <div class="nav-label">Mais</div>
+    <nav class="nav">${a('assistente','spark','Assistente', doubts ? `<span class="badge">${doubts}</span>` : '')}${a('limites','pulse','Limites', I('lock','lock'))}${a('saude','heart','Saúde financeira', I('lock','lock'))}${!window.FAD_LOCAL || S.cinema.length ? a('cultura','popcorn','Cinema') : ''}${usaCasa(d) ? '' : a('casa','home','Convidar seu par')}${a('ajustes','cog','Ajustes')}</nav>
     <div class="grow"></div>
     <div class="theme">${I('sun')}Tema<div class="seg2"><button data-act="theme" data-v="light" class="${curTheme() === 'light' ? 'on' : ''}" aria-label="Claro">${I('sun')}</button><button data-act="theme" data-v="dark" class="${curTheme() === 'dark' ? 'on' : ''}" aria-label="Escuro">${I('moon')}</button></div></div>
     <div class="who">${d.uid ? avatar(d.uid) : '<span class="av">?</span>'}<div><b>${esc(S.demo ? 'Exemplo' : (S.profiles[S.uid]?.name || 'Você'))}</b><small><i class="dot" style="background:var(--warn)"></i>Seu fluxo é só seu</small></div></div>`;
 }
 /* celular: 4 destinos + o botão de lançar no meio. O resto das telas fica em "Mais" */
-const MAIS_TELAS = [['openfinance', 'refresh', 'Open Finance'], ['cartoes', 'card', 'Cartões'], ['investimentos', 'trend', 'Investimentos'], ['metas', 'flag', 'Metas'], ['limites', 'pulse', 'Limites'], ['saude', 'heart', 'Saúde'], ['assistente', 'spark', 'Assistente'], ['ajustes', 'cog', 'Ajustes']];
+// "Guardado" (investimentos + metas) fica na barra quando a casa ainda não é usada; senão vai para "Mais"
+const MAIS_TELAS0 = [['openfinance', 'refresh', 'Open Finance'], ['cartoes', 'card', 'Cartões'], ['investimentos', 'trend', 'Guardado'], ['limites', 'pulse', 'Limites'], ['saude', 'heart', 'Saúde'], ['assistente', 'spark', 'Assistente'], ['casa', 'home', 'Convidar seu par'], ['ajustes', 'cog', 'Ajustes']];
+const maisTelas = (d = D()) => MAIS_TELAS0.filter(([v]) => usaCasa(d) ? v !== 'casa' : v !== 'investimentos');
+const MAIS_TELAS = MAIS_TELAS0;
 function renderTabbar(){ const el = $('#tabbar'); if (!el) return;
-  const doubts = S.imp?.rows?.filter(r => r.pergunta && !r.ok).length || 0, noMais = MAIS_TELAS.some(([v]) => v === S.view);
+  const doubts = S.imp?.rows?.filter(r => r.pergunta && !r.ok).length || 0, casa = usaCasa(), noMais = maisTelas().some(([v]) => v === S.view) || S.view === 'metas' && casa;
   const a = (v, ic, label) => `<a href="#${v}" class="${S.view === v ? 'on' : ''}" ${S.view === v ? 'aria-current="page"' : ''}>${I(ic)}<span>${label}</span></a>`;
-  el.innerHTML = `${a('visao', 'grid', 'Início')}${a('lancamentos', 'flow', 'Lançamentos')}<button class="mais" data-act="add" aria-label="Lançar">${I('plus')}</button>${a('casa', 'home', 'Casa')}
+  el.innerHTML = `${a('visao', 'grid', 'Início')}${a('lancamentos', 'flow', 'Lançamentos')}<button class="mais" data-act="add" aria-label="Lançar">${I('plus')}</button>${casa ? a('casa', 'home', 'Casa') : a('investimentos', 'trend', 'Guardado')}
     <button data-act="maismenu" class="${noMais ? 'on' : ''}">${I('dots')}<span>Mais</span>${doubts ? `<span class="badge">${doubts}</span>` : ''}</button>`; }
 // celular: tocar numa linha de lançamento abre a edição (os botões pequenos de editar/excluir ficam escondidos)
 document.addEventListener('click', e => { if (!matchMedia('(max-width:820px)').matches || e.target.closest('button,a,input,select,label,textarea')) return;
@@ -1462,26 +1469,29 @@ function vVisao(){
       <div class="kv">${casaTop.length ? casaTop.map(c => `<div><span class="ki" style="background:${c.cor}1f;color:${c.cor}">${I(c.ic)}</span><div style="min-width:0"><small>${esc(c.nome)}</small><b class="tnum">${money(c.v)}</b></div></div>`).join('') : '<div class="note">Nada na casa ainda.</div>'}</div>
     </article>`;
   // Visão geral em abas: cada assunto no seu lugar
-  const tab = VTABS.some(t => t.id === S.vtab) ? S.vtab : 'resumo', anim = S.vtabAnim; S.vtabAnim = false;
+  // abas antigas (Economizar, Mais) foram juntadas em Gastos; Casa só aparece com as duas pessoas na casa
+  if (S.vtab === 'economizar' || S.vtab === 'mais') S.vtab = 'gastos';
+  const tabs = vtabsVis(d), tab = tabs.some(t => t.id === S.vtab) ? S.vtab : 'resumo', anim = S.vtabAnim; S.vtabAnim = false;
   const grid = s => s.trim() ? `<div class="grid" style="margin-bottom:16px">${s}</div>` : '';  const pane = {
     // Resumo enxuto: quanto ainda dá para gastar, o que precisa de atenção e o que falta pagar. O detalhe de cada número fica nas outras abas
-    resumo:() => salarioCardHTML(d) + vis('mesresumo', () => mesResumoHTML(d)) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + grid(cContas('c12')),
+    resumo:() => guiaHTML(d) + fraseMesHTML(d) + salarioCardHTML(d) + vis('mesresumo', () => mesResumoHTML(d)) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + vis('dicas', () => dicasCurtasHTML(d)) + grid(cContas('c12')),
     dinheiro:() => vis('margem', () => margemHTML(d)) + vis('salario', () => ateSalarioHTML(d)) + grid(cSaldo()) + emprestimosHTML(d) + vis('dinheiro', () => dinheiroHTML(d)) + grid(vis('patrimonio', () => patrimonioHTML(d)) + vis('previsao', () => projecaoHTML(d))),
     // primeiro o que responde "para onde foi o dinheiro"; as ferramentas (limites, divisão com amigos) ficam depois
     // as categorias do mês e Entrou/Saiu/Sobrou já estão no Resumo: aqui fica a evolução e o detalhe
-    gastos:() => grid(vis('dozemeses', () => dozeMesesHTML(d))) + grid(ondeGastaHTML(d)) + grid(comprometidoHTML(d).replace('card c6', 'card c12')) + vis('fechamento', () => fechamentoCardHTML(d)) + vis('semana', () => semanaHTML(d)) + vis('divididos', () => divididosHTML(d)),
-    economizar:() => vis('dicas', () => dicasHTML(d)) + vis('divisao', () => divisaoHTML(d)) + pixOrgHTML(d) +vis('fontes', () => dicasFontesHTML(d)) + grid(assinaturasHTML(d)),
+    gastos:() => grid(vis('dozemeses', () => dozeMesesHTML(d))) + grid(ondeGastaHTML(d)) + grid(comprometidoHTML(d).replace('card c6', 'card c12')) + vis('fechamento', () => fechamentoCardHTML(d)) + vis('semana', () => semanaHTML(d)) + vis('divididos', () => divididosHTML(d))
+      // o que era a aba "Economizar": todas as dicas, organizar Pix e assinaturas (o Resumo mostra só as 2 principais dicas)
+      + vis('dicas', () => dicasHTML(d)) + vis('divisao', () => divisaoHTML(d)) + pixOrgHTML(d) + vis('fontes', () => dicasFontesHTML(d)) + grid(assinaturasHTML(d)),
     casa:() => grid(cDivisao() + cMoradia()),
-    mais:() => grid(vis('antigos', () => blocosAntigos(M, d) + blocosExtra(M, d))),   // cinema tem aba própria no menu
   };
   const conteudo = pane[tab]() || `<div class="card"><div class="empty">Nada para mostrar nesta aba ainda.<br><button class="btn sm ghost" data-act="organizar">${I('cog')} Organizar a Visão geral</button></div></div>`;
-  const nAl = (d.perfil?.ocultos || []).includes('alertas') ? 0 : alertasIntel(d).filter(a => !alertaVisto(d, a)).length, nDi = (d.perfil?.ocultos || []).includes('dicas') ? 0 : dicasEconomia(d).length;
-  return `${tab === 'resumo' ? stripHTML(d) : `<div class="so-desk">${stripHTML(d)}</div>`}${vtabsHTML(tab, {resumo:nAl, economizar:nDi})}<div class="vpane ${anim ? 'anim' : ''}" role="tabpanel">${conteudo}</div>`;
+  const nAl = (d.perfil?.ocultos || []).includes('alertas') ? 0 : alertasIntel(d).filter(a => !alertaVisto(d, a)).length;
+  return `${tab === 'resumo' ? stripHTML(d) : `<div class="so-desk">${stripHTML(d)}</div>`}${vtabsHTML(tab, {resumo:nAl}, tabs)}<div class="vpane ${anim ? 'anim' : ''}" role="tabpanel">${conteudo}</div>`;
 }
-const VTABS = [{id:'resumo', ic:'grid', nome:'Resumo', sub:'o mês num olhar'}, {id:'dinheiro', ic:'bank', nome:'Meu dinheiro', sub:'saldos, patrimônio e previsão'}, {id:'gastos', ic:'pulse', nome:'Gastos', sub:'dia a dia e evolução'},
-  {id:'economizar', ic:'spark', nome:'Economizar', sub:'dicas com seus números'}, {id:'casa', ic:'home', nome:'Casa', sub:'divisão e quanto pesa'}, {id:'mais', ic:'dots', nome:'Mais', sub:'cartões, metas e o ano'}];
+const VTABS = [{id:'resumo', ic:'grid', nome:'Resumo', sub:'o mês num olhar'}, {id:'gastos', ic:'pulse', nome:'Gastos', sub:'evolução, lojas e dicas'}, {id:'dinheiro', ic:'bank', nome:'Meu dinheiro', sub:'saldos e previsão'},
+  {id:'casa', ic:'home', nome:'Casa', sub:'divisão e quanto pesa'}];
+const vtabsVis = (d = D()) => VTABS.filter(t => t.id !== 'casa' || usaCasa(d));
 try { S.vtab = localStorage.getItem('fad-vtab') || 'resumo'; } catch (e) { S.vtab = 'resumo'; }
-const vtabsHTML = (tab, badges) => `<nav class="vtabs" role="tablist" aria-label="Seções da Visão geral">${VTABS.map(t => `<button class="vtab ${t.id === tab ? 'on' : ''}" role="tab" aria-selected="${t.id === tab}" data-act="vtab" data-v="${esc(t.id)}">${I(t.ic)}<span><b>${t.nome}</b><small>${t.sub}</small></span>${badges[t.id] ? `<em>${badges[t.id]}</em>` : ''}</button>`).join('')}
+const vtabsHTML = (tab, badges, tabs = vtabsVis()) => `<nav class="vtabs" role="tablist" aria-label="Seções da Visão geral">${tabs.map(t => `<button class="vtab ${t.id === tab ? 'on' : ''}" role="tab" aria-selected="${t.id === tab}" data-act="vtab" data-v="${esc(t.id)}">${I(t.ic)}<span><b>${t.nome}</b><small>${t.sub}</small></span>${badges[t.id] ? `<em>${badges[t.id]}</em>` : ''}</button>`).join('')}
   <button class="vtab-cfg" data-act="organizar" title="Organizar a Visão geral" aria-label="Organizar a Visão geral">${I('cog')}</button></nav>`;
 const loadingCard = () => `<div class="card"><div class="note">Carregando seus dados...</div></div>`;
 function welcome(){
@@ -3896,6 +3906,28 @@ function mesResumoHTML(d){
     ${ganhos.length ? `<p class="note" style="margin-top:8px">${I('flow')} Voltou para você: ${ganhos.sort((a, b) => a.v - b.v).map(c => `${esc(c.nome)} <b class="pos">${money(-c.v)}</b>${c.id === 'poker' ? '' : ' (Pix dos amigos)'}`).join(' · ')}. Já está descontado do "Saiu".</p>` : ''}</article></div>`; }
 ACT.vercat = el => { (S.listF ||= {}).despesa = {q:'', cat:el.dataset.c, per:'mes'}; S.lanTipo = 'despesa'; if (el.dataset.k) S.mes = el.dataset.k; go('lancamentos'); };
 ACT.vertodascats = () => { S.verTodasCats = !S.verTodasCats; render(); };
+/* o mês numa frase, em português simples: é a primeira coisa do Resumo */
+function fraseMesHTML(d){
+  const k = S.mes, T = totaisMes(k, d), nm = MESES[+k.slice(5) - 1].toLowerCase(); if (!T.entradas && !T.saidas) return '';
+  let f = `Em ${nm} entrou <b>${money(T.entradas, 0)}</b> e saiu <b>${money(T.saidas, 0)}</b>.`;
+  if (k === TODAY.slice(0, 7)) { const m = margem(d), pct = fmt(m.meta * 100, 0);
+    if (m.renda) f += m.cabe >= 0 ? ` Ainda dá para gastar <b class="pos">${money(m.cabe, 0)}</b> até o fim do mês (cerca de ${money(m.porDia, 0)} por dia) e guardar ${pct}% do que entrou.`
+      : ` Você já passou <b class="neg">${money(-m.cabe, 0)}</b> do que dava para gastar guardando ${pct}% do que entrou.`; }
+  else { const s = r2(T.entradas - T.saidas); f = `Em ${nm} entrou <b>${money(T.entradas, 0)}</b>, saiu <b>${money(T.saidas, 0)}</b> e ${s >= 0 ? `sobrou <b class="pos">${money(s, 0)}</b>` : `faltou <b class="neg">${money(-s, 0)}</b>`}.`; }
+  return `<p class="frase">${f}</p>`; }
+/* Resumo: só as 2 dicas que mais economizam. A lista inteira fica em Gastos */
+function dicasCurtasHTML(d){ const l = dicasEconomia(d).filter(x => x.eco >= 1).sort((a, b) => b.eco - a.eco).slice(0, 2); if (!l.length) return '';
+  return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>Onde dá para economizar</h2><small>as 2 dicas que mais fazem diferença</small></div><span class="grow"></span><button class="btn sm ghost" data-act="vtab" data-v="gastos">Ver todas ${I('chevR')}</button></div>
+    <div class="rows">${l.map(x => `<div class="row" style="align-items:flex-start"><span class="nm" style="white-space:normal"><b>${esc(x.t)}</b><small style="display:block;margin:3px 0 0">${esc(x.como)}</small></span><b class="tnum pos" style="white-space:nowrap">≈ ${money(x.eco, 0)}/mês</b></div>`).join('')}</div></article></div>`; }
+/* primeira vez: como ler o app em 3 passos. Some com "Entendi" (fica guardado na parte pessoal de cada um) */
+function guiaHTML(d){ if (S.demo || d.perfil?.guiaOk) return '';
+  return `<div class="grid" style="margin-bottom:16px"><article class="card c12 guia"><div class="ch"><h2>Como usar o app em 3 passos</h2></div>
+    <ol><li><b>Entrou e saiu:</b> a frase e o quadro do mês mostram quanto entrou, quanto saiu e para onde foi. Toque numa categoria para ver os gastos dela.</li>
+      <li><b>Quanto ainda posso gastar:</b> o número verde é quanto ainda cabe no mês para você guardar uma parte do que entrou.</li>
+      <li><b>Lançamentos:</b> os gastos chegam do banco sozinhos. Se algum estiver na categoria errada, toque nele e troque: o app aprende para as próximas vezes.</li></ol>
+    <p class="note" style="margin:0 0 10px">${I('lock')} O que é seu é só seu: o seu par vê apenas o que vocês dividem na casa.</p>
+    <button class="btn sm" data-act="guiaok">Entendi</button></article></div>`; }
+ACT.guiaok = async () => { try { await mudaPerfil(p => { p.guiaOk = TODAY; }); render(); } catch (e) { toast('Não salvou: ' + dbMsg(e)); } };
 /* Resumo: a pergunta do dia em um quadro só. A conta inteira fica em "Meu dinheiro" */
 function quantoPossoHTML(d){ const m = margem(d); if (!m.renda) return ''; const meta = fmt(m.meta * 100, 0), mes = MESES[+m.k.slice(5) - 1].toLowerCase();
   const fimMes = iso(new Date(NOW.getFullYear(), NOW.getMonth() + 1, 0)), a = ateSalario(d), pouco = a.ds && a.s && a.porDia < m.porDia;   // o dinheiro na conta acaba antes da margem
@@ -4143,7 +4175,7 @@ function amigosNoMes(k, d = D()){ const l = (d.months?.[k] || []), recebido = r2
   return {recebido, aReceber, total, real, cheio}; }
 // celular: "Mais" abre as outras telas num quadro de botões grandes
 ACT.maismenu = () => { const doubts = S.imp?.rows?.filter(r => r.pergunta && !r.ok).length || 0;
-  openModal(`<h3>Mais</h3><div class="maisgrid">${MAIS_TELAS.map(([v, ic, l]) => `<button data-act="maisgo" data-v="${v}">${I(ic)}<span>${l}</span>${v === 'assistente' && doubts ? `<span class="badge">${doubts}</span>` : ''}</button>`).join('')}
+  openModal(`<h3>Mais</h3><div class="maisgrid">${maisTelas().map(([v, ic, l]) => `<button data-act="maisgo" data-v="${v}">${I(ic)}<span>${l}</span>${v === 'assistente' && doubts ? `<span class="badge">${doubts}</span>` : ''}</button>`).join('')}
     <button data-act="maistema">${I(curTheme() === 'dark' ? 'sun' : 'moon')}<span>${curTheme() === 'dark' ? 'Tema claro' : 'Tema escuro'}</span></button></div>
     <div class="mfoot"><button type="button" class="btn ghost" data-act="close">Fechar</button></div>`); };
 ACT.maisgo = el => { closeModal(); const v = el.dataset.v;
