@@ -1468,7 +1468,8 @@ function vVisao(){
     resumo:() => salarioCardHTML(d) + vis('mesresumo', () => mesResumoHTML(d)) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + grid(cContas('c12')),
     dinheiro:() => vis('margem', () => margemHTML(d)) + vis('salario', () => ateSalarioHTML(d)) + grid(cSaldo()) + emprestimosHTML(d) + vis('dinheiro', () => dinheiroHTML(d)) + grid(vis('patrimonio', () => patrimonioHTML(d)) + vis('previsao', () => projecaoHTML(d))),
     // primeiro o que responde "para onde foi o dinheiro"; as ferramentas (limites, divisão com amigos) ficam depois
-    gastos:() => { const comp = comprometidoHTML(d); return grid(cMes6(comp ? 'c6' : 'c12') + comp) + grid(ondeGastaHTML(d)) + vis('kpis', () => kpisAntigos(M, d)) + grid(vis('dozemeses', () => dozeMesesHTML(d))) + vis('fechamento', () => fechamentoCardHTML(d)) + vis('semana', () => semanaHTML(d)) + vis('divididos', () => divididosHTML(d)); },
+    // as categorias do mês e Entrou/Saiu/Sobrou já estão no Resumo: aqui fica a evolução e o detalhe
+    gastos:() => grid(vis('dozemeses', () => dozeMesesHTML(d))) + grid(ondeGastaHTML(d)) + grid(comprometidoHTML(d).replace('card c6', 'card c12')) + vis('fechamento', () => fechamentoCardHTML(d)) + vis('semana', () => semanaHTML(d)) + vis('divididos', () => divididosHTML(d)),
     economizar:() => vis('dicas', () => dicasHTML(d)) + vis('divisao', () => divisaoHTML(d)) + pixOrgHTML(d) +vis('fontes', () => dicasFontesHTML(d)) + grid(assinaturasHTML(d)),
     casa:() => grid(cDivisao() + cMoradia()),
     mais:() => grid(vis('antigos', () => blocosAntigos(M, d) + blocosExtra(M, d))),   // cinema tem aba própria no menu
@@ -3520,10 +3521,12 @@ function reservaHTML(C, d){
 /* 6) entradas x saídas nos últimos 12 meses */
 function dozeMesesHTML(d){
   const tem = k => (d.months?.[k] || []).length || (d.gastos || []).some(g => g.mes === k);
-  const ks = Array.from({length:12}, (_, i) => shiftYM(S.mes, i - 11)), v = ks.map(k => { if (!tem(k)) return {k, ent:0, sai:0, sob:0, vazio:true}; const T = totaisMes(k, d); return {k, ent:T.entradas, sai:T.saidas, sob:r2(T.entradas - T.saidas)}; });
+  const ks = Array.from({length:12}, (_, i) => shiftYM(S.mes, i - 11)), v0 = ks.map(k => { if (!tem(k)) return {k, ent:0, sai:0, sob:0, vazio:true}; const T = totaisMes(k, d); return {k, ent:T.entradas, sai:T.saidas, sob:r2(T.entradas - T.saidas)}; });
+  // os meses do começo sem a renda importada (só gastos) distorcem médias e o "sobrou": o gráfico começa no primeiro mês com renda
+  const i0 = v0.findIndex(x => !x.vazio && x.ent >= x.sai * .3 && x.ent >= 100), v = i0 > 0 && v0.length - i0 >= 3 ? v0.slice(i0) : v0;
   const cheios = v.filter(x => !x.vazio); if (cheios.length < 2) return '';
   const mx = Math.max(1, ...v.map(x => Math.max(x.ent, x.sai))), tE = sum(cheios, x => x.ent), tS = sum(cheios, x => x.sai), tSob = r2(tE - tS), melhor = [...cheios].sort((a, b) => b.sob - a.sob)[0], pior = [...cheios].sort((a, b) => a.sob - b.sob)[0];
-  return `<article class="card c12"><div class="ch"><div><h2>Entradas x saídas · 12 meses</h2><small>o que entrou, o que saiu (casa, contas fixas e dia a dia) e o que sobrou · clique num mês para abrir</small></div></div>
+  return `<article class="card c12"><div class="ch"><div><h2>Entrou x saiu · ${v.length} meses</h2><small>clique num mês para abrir</small></div></div>
     ${vzCol({id:'doze', h:180, series:[{nome:'Entrou', cor:'var(--c-in)'}, {nome:'Saiu', cor:'var(--c-out)'}], pts:v.map(x => ({rot:mesCurto(x.k), tt:`${MESES[+x.k.slice(5) - 1]} ${x.k.slice(0, 4)}`, vals:[x.ent, x.sai], on:x.k === S.mes,
       act:`data-act="setmes" data-k="${x.k}"`, nota:x.vazio ? 'Sem lançamentos neste mês' : `Sobrou ${money(x.sob)}`, extraTab:[['Sobrou', x.vazio ? '—' : money(x.sob)]]}))})}
     <div class="kv" style="margin-top:10px"><div><div><small>Média que entrou</small><b class="tnum">${money(tE / cheios.length, 0)}</b></div></div><div><div><small>Média que saiu</small><b class="tnum">${money(tS / cheios.length, 0)}</b></div></div>
@@ -3531,7 +3534,7 @@ function dozeMesesHTML(d){
       <div><div><small>Mês mais apertado</small><b>${MESES[+pior.k.slice(5) - 1]} <span class="${pior.sob < 0 ? 'neg' : ''} tnum">${money(pior.sob, 0)}</span></b></div></div></div>
     ${(() => { const fr = cheios.filter(x => x.sai > 300 && x.ent < x.sai * .3); if (!fr.length) return '';   // gastou, mas quase nada entrou: renda provavelmente em outro banco
       return `<p class="note" style="margin-top:8px;color:var(--warn)">${I('alert')} Em <b>${fr.map(x => MESES[+x.k.slice(5) - 1].toLowerCase()).join(', ')}</b> entrou bem menos do que saiu (${money(sum(fr, x => x.ent), 0)} de entradas para ${money(sum(fr, x => x.sai), 0)} de saídas). Se nesses meses a sua renda caiu em outro banco, importe o extrato dele: sem isso o “sobrou” aparece negativo sem ser.</p>`; })()}
-    <p class="note" style="margin-top:8px">Meses sem nenhum lançamento aparecem apagados. Clique num mês para abrir.</p></article>`;
+</article>`;
 }
 /* onde está o meu dinheiro: conta + investimentos, por banco */
 function dinheiroHTML(d){
@@ -3725,7 +3728,7 @@ function ondeGastaHTML(d){
   const ls = Object.entries(g).map(([nome, o]) => ({nome, ...o, v:r2(o.v)})).sort((a, b) => b.v - a.v).slice(0, 12); if (!ls.length) return ''; const mx = ls[0].v;
   return `<article class="card c12"><div class="ch"><div><h2>Onde você mais gasta</h2><small>por estabelecimento · pelo mês da compra</small></div><span class="grow"></span>
     <div class="ctabs">${[[1, 'Este mês'], [3, '3 meses'], [6, '6 meses']].map(([n, l]) => `<button class="${meses === n ? 'on' : ''}" data-act="ondemeses" data-v="${n}">${l}</button>`).join('')}</div></div>
-    <div style="margin-top:8px">${ls.map((x, i) => { const c = catOf('despesa', x.cat); return `<div class="catrow"><span class="ci" style="background:${c.cor}22;color:${c.cor}">${i + 1}</span><div><span>${esc(x.nome)} <small class="sub">${x.p ? `· ${x.n} compra${x.n === 1 ? '' : 's'} nova${x.n === 1 ? '' : 's'} · ${x.p} parcela${x.p > 1 ? 's' : ''} no período` : `· ${x.n} vez${x.n > 1 ? 'es' : ''} · média ${money(x.v / Math.max(1, x.n), 0)}`}</small></span><div class="bar"><i style="width:${x.v / mx * 100}%;background:${c.cor}"></i></div></div><b class="tnum">${money(x.v, 0)}</b></div>`; }).join('')}</div></article>`;
+    <div style="margin-top:8px">${ls.map((x, i) => { const c = catOf('despesa', x.cat); return `<div class="catrow"><span class="ci" style="background:${c.cor}22;color:${c.cor}">${i + 1}</span><div><span>${esc(x.nome)} <small class="sub">${x.p ? `· ${x.n} compra${x.n === 1 ? '' : 's'} nova${x.n === 1 ? '' : 's'} · ${x.p} parcela${x.p > 1 ? 's' : ''} no período` : x.n > 1 ? `· ${x.n} vezes · média ${money(x.v / x.n, 0)}` : ''}</small></span><div class="bar"><i style="width:${x.v / mx * 100}%;background:${c.cor}"></i></div></div><b class="tnum">${money(x.v, 0)}</b></div>`; }).join('')}</div></article>`;
 }
 ACT.ondemeses = el => { S.ondeMeses = +el.dataset.v; render(); };
 ACT.vtab = el => { if (S.vtab === el.dataset.v) return; S.vtab = el.dataset.v; S.vtabAnim = true; try { localStorage.setItem('fad-vtab', S.vtab); } catch (e) {} render(); };
