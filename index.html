@@ -1114,7 +1114,7 @@ button.catrow:hover{background:var(--track)}
   .agrup .tx .tbanco{display:none}
   .row{flex-wrap:wrap}
   .row > .acts:has(.btn){flex:1 1 100%;justify-content:flex-end;gap:6px}   /* só botões com texto descem para a linha de baixo; ícones ficam ao lado */
-  .agrup .txdia{display:block}
+  .agrup .txdia{display:flex;justify-content:space-between;gap:8px}
   .filters input{flex:1 1 100% !important;height:40px !important}
   .filters select{flex:1 1 28%;min-width:0;max-width:none}
 }
@@ -1163,6 +1163,12 @@ const money = (n, d = 2) => (n < 0 ? '− ' : '') + 'R$ ' + fmt(Math.abs(n), d);
 const big = n => { const s = fmt(Math.abs(n)), [i, c] = s.split(','); return `${n < 0 ? '−' : ''}<span class="cur">R$</span>${i}<span class="cts">,${c}</span>`; };
 const pctS = (v, d = 0) => (v * 100).toLocaleString('pt-BR', {maximumFractionDigits:d}) + '%';
 const fmtD = s => { const [, m, d] = s.split('-'); return `${+d} ${MES3[+m-1].toLowerCase()}`; };
+// dia em que o dinheiro foi gasto de verdade: no cartão é o dia da compra (o lançamento fica no mês da fatura)
+const diaReal = t => (t.cardId && t.buyDate) || t.data;
+// cabeçalho do dia na lista (como nos apps de banco): "Hoje", "Ontem" ou "Terça, 9 de dezembro", com o total do dia
+function diaHead(s, tot){ const dt = new Date(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)), dif = Math.round((new Date(+TODAY.slice(0, 4), +TODAY.slice(5, 7) - 1, +TODAY.slice(8, 10)) - dt) / 864e5);
+  const nome = dif === 0 ? 'Hoje' : dif === 1 ? 'Ontem' : dt.toLocaleDateString('pt-BR', {weekday:'long', day:'numeric', month:'long', ...(s.slice(0, 4) !== TODAY.slice(0, 4) ? {year:'numeric'} : {})}).replace(/^./, c => c.toUpperCase());
+  return `<div class="txdia"><span>${nome}</span>${tot ? `<b class="tnum">${tot}</b>` : ''}</div>`; }
 const NORMC = new Map();   // as mesmas descrições se repetem muito: guarda o texto já limpo
 const norm = s => { s = String(s || ''); let v = NORMC.get(s); if (v !== undefined) return v; v = s.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim(); if (NORMC.size > 30000) NORMC.clear(); NORMC.set(s, v); return v; };
 const RULE_STOP = new Set('transferencia transferencias transf enviada enviado recebida recebido pelo pela pix ted doc compra debito credito pagamento pagto efetuado realizado boleto via para com das dos agencia conta banco pagamentos instituicao'.split(' '));
@@ -1511,22 +1517,25 @@ function welcome(){
 // fixo: tipo escolhido pela aba da tela Lançamentos ('' = tudo, 'investimento'); sem ele, os botões de filtro aparecem
 function vFluxo(fixo){
   const d = D(), M = meuMes(S.mes, d), f = S.fluxF, tipo = fixo !== undefined ? fixo : f.tipo;
-  let list = [...M.tx].sort((a, b) => b.data.localeCompare(a.data));
+  let list = [...M.tx].sort((a, b) => diaReal(b).localeCompare(diaReal(a)));
   if (tipo) list = list.filter(t => t.tipo === tipo);
   if (f.q) list = list.filter(t => norm(t.desc + ' ' + catOf(t.tipo, t.cat).nome).includes(norm(f.q)));
   const col = t => t.tipo === 'receita' ? 'pos' : t.tipo === 'investimento' ? 'vio' : '';
+  // total do dia: o que entrou menos o que saiu (guardar não conta como gasto)
+  const totDia = s => { const v = r2(sum(list.filter(t => diaReal(t) === s), t => t.tipo === 'receita' ? t.valor : t.tipo === 'despesa' ? -t.valor : 0)); return Math.abs(v) < .01 ? '' : `<span class="${v > 0 ? 'pos' : ''}">${v > 0 ? '+ ' : '− '}${money(Math.abs(v))}</span>`; };
+  const T = totaisMes(S.mes, d), inv = r2(M.investido);
   return `<div class="grid">
-    <article class="card c4"><div class="label">Entradas</div><div class="big b3 pos">${big(M.receitas)}</div></article>
-    <article class="card c4"><div class="label">Dia a dia</div><div class="big b3">${big(M.diaadia)}</div></article>
-    <article class="card c4"><div class="label">Investido</div><div class="big b3 vio">${big(M.investido)}</div></article>
-    <article class="card c12">
+    <article class="card c4"><div class="label">Entrou</div><div class="big b3 pos">${big(T.entradas)}</div></article>
+    <article class="card c4"><div class="label">Saiu</div><div class="big b3">${big(T.saidas)}</div></article>
+    <article class="card c4"><div class="label">${inv >= 0 ? 'Guardou' : 'Tirou do guardado'}</div><div class="big b3 vio">${big(Math.abs(inv))}</div></article>
+    <article class="card c12 agrup">
       <div class="ch"><h2>Meus lançamentos ${I('lock')}</h2><span class="grow"></span><button class="btn sm" data-act="add">${I('plus')} Lançar</button></div>
-      <p class="note" style="margin:0 0 10px">Só você vê esta lista. Gastos da casa ficam em “Nossa casa”.</p>
+      <p class="note" style="margin:0 0 10px">Só você vê esta lista.${usaCasa(d) ? ' Gastos da casa ficam em “Nossa casa”.' : ''} Compras no cartão aparecem no dia da compra.</p>
       <div class="filters" style="margin:0 0 8px">
         <input id="fq" placeholder="Buscar..." value="${esc(f.q)}" style="height:34px;border:1px solid var(--line);border-radius:20px;padding:0 14px;background:var(--surface);min-width:0;flex:1 1 160px">
         ${fixo !== undefined ? '' : [['','Tudo'],['receita','Entradas'],['despesa','Gastos'],['investimento','Investimentos']].map(([v, l]) => `<button class="fchip ${f.tipo === v ? 'on' : ''}" data-act="ftipo" data-v="${v}">${l}</button>`).join('')}</div>
-      ${list.length ? list.map(t => { const c = catOf(t.tipo, t.cat); return `<div class="tx"><span class="d">${fmtD(t.data)}</span>
-        <div class="ds"><b>${esc(dispDesc(t))}</b><small><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}${t.cardId ? `<span class="tag">${esc(cardOf(t.cardId)?.nome || 'cartão')}</span>` : ''}${t.g && !t.inst ? '<span class="tag">mensal</span>' : ''}${t.origem === 'extrato' && !t.banco ? '<span class="tag">extrato</span>' : ''}${bancoTag(t)}</small></div>
+      ${list.length ? list.map((t, i) => { const c = catOf(t.tipo, t.cat), dr = diaReal(t); return `${!i || diaReal(list[i - 1]) !== dr ? diaHead(dr, totDia(dr)) : ''}<div class="tx"><span class="d">${fmtD(dr)}</span>
+        <div class="ds"><b>${esc(dispDesc(t))}</b><small><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}${t.cardId ? `<span class="tag">${esc(cardOf(t.cardId)?.nome || 'cartão')}</span>` : ''}${dr !== t.data ? `<span class="tag">fatura de ${MESES[+t.data.slice(5, 7) - 1].toLowerCase()}</span>` : ''}${t.g && !t.inst ? '<span class="tag">mensal</span>' : ''}${t.origem === 'extrato' && !t.banco ? '<span class="tag">extrato</span>' : ''}${bancoTag(t)}</small></div>
         <span class="v ${col(t)}">${t.tipo === 'despesa' ? '− ' : ''}${money(t.valor)}</span>
         <span class="acts"><button data-act="edtx" data-id="${esc(t.id)}" aria-label="Editar">${I('edit')}</button><button data-act="deltx" data-id="${esc(t.id)}" aria-label="Excluir">${I('trash')}</button></span></div>`; }).join('')
         : `<div class="empty">Nada por aqui em ${MESES[+S.mes.slice(5)-1].toLowerCase()}.<br><button class="btn sm ghost" data-act="go" data-v="assistente">Jogar extrato no Assistente</button></div>`}
@@ -4566,7 +4575,7 @@ function vLista(tipo){
   if (F.banco) list = list.filter(t => F.banco === '__sem' ? !bancoDe(t) : bancoDe(t) === F.banco);
   if (F.forma) list = list.filter(t => F.forma === 'cartao' ? ehCartaoTx(t) : !ehCartaoTx(t));
   if (F.q) list = list.filter(t => norm(t.desc + ' ' + catOf(tipo, t.cat).nome + ' ' + (t.note || '')).includes(norm(F.q)));
-  list.sort((a, b) => b.data.localeCompare(a.data) || a.desc.localeCompare(b.desc));
+  list.sort((a, b) => diaReal(b).localeCompare(diaReal(a)) || a.desc.localeCompare(b.desc));
   const by = {}; doMes.forEach(t => by[t.cat] = (by[t.cat] || 0) + t.valor);
   const lim = rec ? {} : (d.perfil?.limites || {}); Object.keys(lim).forEach(c => { if (lim[c] > 0 && !(c in by)) by[c] = 0; });
   const cats = Object.entries(by).map(([id, v]) => ({...catOf(tipo, id), id, v:r2(v)})).sort((a, b) => b.v - a.v), mx = Math.max(1, ...cats.map(c => c.v));
@@ -4587,10 +4596,11 @@ function vLista(tipo){
         <select id="lbk" data-t="${tipo}" class="fchip" style="padding:5px 10px"><option value="">Todos os bancos</option>${bancosUsados(d).map(b => `<option value="${esc(b)}" ${F.banco === b ? 'selected' : ''}>${esc(b)}</option>`).join('')}<option value="__sem" ${F.banco === '__sem' ? 'selected' : ''}>Sem banco</option></select>
         <select id="lper" data-t="${tipo}" class="fchip" style="padding:5px 10px"><option value="mes">Só ${nomeMes}</option><option value="todos" ${F.per === 'todos' ? 'selected' : ''}>Todos os meses</option></select></div>
       ${F.per === 'todos' ? `<p class="note" style="margin:0 0 6px">${list.length} lançamento(s) · total <b>${money(sum(list, t => t.valor))}</b>${list.length > 300 ? ' · mostrando os 300 mais recentes' : ''}</p>` : ''}
-      ${mostrados.length ? mostrados.map((t, i) => { const c = catOf(tipo, t.cat), pago = jaPago(t), novoDia = !i || mostrados[i - 1].data !== t.data;
-        const dia = novoDia ? `<div class="txdia">${new Date(+t.data.slice(0, 4), +t.data.slice(5, 7) - 1, +t.data.slice(8)).toLocaleDateString('pt-BR', {weekday:'long', day:'numeric', month:'long'}).replace(/^./, c => c.toUpperCase())}</div>` : '';
-        return `${dia}<div class="tx"><span class="d">${fmtD(t.data)}${F.per === 'todos' ? `<br><small>${t.data.slice(0, 4)}</small>` : ''}</span>
-        <div class="ds"><b>${esc(dispDesc(t))}</b><small><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}${bancoTag(t)}${t.cardId && norm(cardOf(t.cardId)?.nome) !== norm(bancoDe(t)) ? `<span class="tag tbanco">${esc(cardOf(t.cardId)?.nome || 'cartão')}</span>` : ''}${t.g && !t.inst ? '<span class="tag">mensal</span>' : ''}${!rec && t.valor > 0 && devolvidoDe(t.id, d) ? `<span class="tag" style="color:var(--pos)" title="Os amigos devolveram ${money(devolvidoDe(t.id, d))}">você pagou ${money(t.valor - devolvidoDe(t.id, d), 0)}</span>` : ''}${!rec && t.reembDe ? '<span class="tag" style="color:var(--pos)">devolvido</span>' : ''}${rec && t.valorOrig ? `<span class="tag" title="O resto já foi ligado a gastos">sobra de um Pix de ${money(t.valorOrig, 0)}</span>` : ''}${pago ? '' : `<span class="tag warn">${rec ? 'a receber' : 'a pagar'}</span>`}</small></div>
+      ${mostrados.some(t => diaReal(t) !== t.data) ? '<p class="note" style="margin:0 0 4px">Compras no cartão aparecem no dia em que você comprou; no total, contam no mês em que a fatura vence.</p>' : ''}
+      ${mostrados.length ? mostrados.map((t, i) => { const c = catOf(tipo, t.cat), pago = jaPago(t), dr = diaReal(t), novoDia = !i || diaReal(mostrados[i - 1]) !== dr;
+        const dia = novoDia ? diaHead(dr, (rec ? '+ ' : '− ') + money(sum(mostrados.filter(x => diaReal(x) === dr), x => x.valor))) : '';
+        return `${dia}<div class="tx"><span class="d">${fmtD(dr)}${F.per === 'todos' ? `<br><small>${dr.slice(0, 4)}</small>` : ''}</span>
+        <div class="ds"><b>${esc(dispDesc(t))}</b><small><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}${bancoTag(t)}${dr !== t.data ? `<span class="tag">fatura de ${MESES[+t.data.slice(5, 7) - 1].toLowerCase()}</span>` : ''}${t.cardId && norm(cardOf(t.cardId)?.nome) !== norm(bancoDe(t)) ? `<span class="tag tbanco">${esc(cardOf(t.cardId)?.nome || 'cartão')}</span>` : ''}${t.g && !t.inst ? '<span class="tag">mensal</span>' : ''}${!rec && t.valor > 0 && devolvidoDe(t.id, d) ? `<span class="tag" style="color:var(--pos)" title="Os amigos devolveram ${money(devolvidoDe(t.id, d))}">você pagou ${money(t.valor - devolvidoDe(t.id, d), 0)}</span>` : ''}${!rec && t.reembDe ? '<span class="tag" style="color:var(--pos)">devolvido</span>' : ''}${rec && t.valorOrig ? `<span class="tag" title="O resto já foi ligado a gastos">sobra de um Pix de ${money(t.valorOrig, 0)}</span>` : ''}${pago ? '' : `<span class="tag warn">${rec ? 'a receber' : 'a pagar'}</span>`}</small></div>
         <span class="v ${cor}">${rec ? '' : '− '}${money(t.valor)}</span>
         <span class="acts"><button data-act="edtx" data-id="${esc(t.id)}" aria-label="Editar">${I('edit')}</button><button data-act="deltx" data-id="${esc(t.id)}" aria-label="Excluir">${I('trash')}</button></span></div>`; }).join('')
         : `<div class="empty">Nenhum lançamento encontrado.<br><button class="btn sm ghost" data-act="add">${I('plus')} ${rec ? 'Nova receita' : 'Nova despesa'}</button></div>`}</article>
