@@ -1485,7 +1485,7 @@ function vVisao(){
   const tabs = vtabsVis(d), tab = tabs.some(t => t.id === S.vtab) ? S.vtab : 'resumo', anim = S.vtabAnim; S.vtabAnim = false;
   const grid = s => s.trim() ? `<div class="grid" style="margin-bottom:16px">${s}</div>` : '';  const pane = {
     // Resumo enxuto: quanto ainda dá para gastar, o que precisa de atenção e o que falta pagar. O detalhe de cada número fica nas outras abas
-    resumo:() => guiaHTML(d) + fraseMesHTML(d) + salarioCardHTML(d) + vis('mesresumo', () => mesResumoHTML(d)) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + vis('dicas', () => dicasCurtasHTML(d)) + grid(cContas('c12')),
+    resumo:() => guiaHTML(d) + fraseMesHTML(d) + saldoGeralHTML(d) + salarioCardHTML(d) + vis('mesresumo', () => mesResumoHTML(d)) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + vis('dicas', () => dicasCurtasHTML(d)) + grid(cContas('c12')),
     dinheiro:() => vis('margem', () => margemHTML(d)) + vis('salario', () => ateSalarioHTML(d)) + grid(cSaldo()) + emprestimosHTML(d) + vis('dinheiro', () => dinheiroHTML(d)) + grid(vis('patrimonio', () => patrimonioHTML(d)) + vis('previsao', () => projecaoHTML(d))),
     // primeiro o que responde "para onde foi o dinheiro"; as ferramentas (limites, divisão com amigos) ficam depois
     // as categorias do mês e Entrou/Saiu/Sobrou já estão no Resumo: aqui fica a evolução e o detalhe
@@ -1496,7 +1496,7 @@ function vVisao(){
   };
   const conteudo = pane[tab]() || `<div class="card"><div class="empty">Nada para mostrar nesta aba ainda.<br><button class="btn sm ghost" data-act="organizar">${I('cog')} Organizar a Visão geral</button></div></div>`;
   const nAl = (d.perfil?.ocultos || []).includes('alertas') ? 0 : alertasIntel(d).filter(a => !alertaVisto(d, a)).length;
-  return `${tab === 'resumo' ? stripHTML(d) : `<div class="so-desk">${stripHTML(d)}</div>`}${vtabsHTML(tab, {resumo:nAl}, tabs)}<div class="vpane ${anim ? 'anim' : ''}" role="tabpanel">${conteudo}</div>`;
+  return `${tab === 'resumo' ? stripHTML(d, true) : `<div class="so-desk">${stripHTML(d)}</div>`}${vtabsHTML(tab, {resumo:nAl}, tabs)}<div class="vpane ${anim ? 'anim' : ''}" role="tabpanel">${conteudo}</div>`;
 }
 const VTABS = [{id:'resumo', ic:'grid', nome:'Resumo', sub:'o mês num olhar'}, {id:'gastos', ic:'pulse', nome:'Gastos', sub:'evolução, lojas e dicas'}, {id:'dinheiro', ic:'bank', nome:'Meu dinheiro', sub:'saldos e previsão'},
   {id:'casa', ic:'home', nome:'Casa', sub:'divisão e quanto pesa'}];
@@ -2659,10 +2659,11 @@ function alertas(d = D()){
   const velhos = extratosVelhos(d); if (velhos.length) out.push(['blue', 'clock', velhos.length > 1 ? `${velhos.length} extratos desatualizados` : `${velhos[0].b}: extrato com ${velhos[0].dias} dias`, 'visao']);
   return out;
 }
-function stripHTML(d = D()){
+// semSaldo: no Resumo o saldo já aparece no card "Saldo geral", então a faixa mostra só os avisos
+function stripHTML(d = D(), semSaldo){
   const s = saldoInfo(d), al = alertas(d);
   const nb = Object.keys(s?.porBanco || {}).length;
-  const box = s ? `<div class="saldo"><span class="si">${I('bank')}</span><div><small>Saldo em conta hoje${nb > 1 ? ` · ${nb} bancos` : nb === 1 ? ' · ' + esc(Object.keys(s.porBanco)[0]) : ''}</small><b class="tnum ${s.agora < 0 ? 'neg' : ''}">${money(s.agora)}</b></div><span class="sep"></span>
+  const box = semSaldo ? '' : s ? `<div class="saldo"><span class="si">${I('bank')}</span><div><small>Saldo em conta hoje${nb > 1 ? ` · ${nb} bancos` : nb === 1 ? ' · ' + esc(Object.keys(s.porBanco)[0]) : ''}</small><b class="tnum ${s.agora < 0 ? 'neg' : ''}">${money(s.agora)}</b></div><span class="sep"></span>
       <div><small>Previsto no fim de ${MESES[NOW.getMonth()].toLowerCase()}</small><b class="tnum ${s.previsto < 0 ? 'neg' : ''}">${money(s.previsto)}</b></div><span style="flex:1"></span><button class="mnav" data-act="saldo" aria-label="Ajustar saldo">${I('edit')}</button></div>`
     : `<button class="saldo" data-act="saldo"><span class="si">${I('bank')}</span><div><b style="font-size:14.5px">Informe seu saldo em conta</b><small>Para ver quanto você tem hoje e quanto sobra no fim do mês.</small></div><span style="flex:1"></span>${I('chevR')}</button>`;
   return `<div class="strip">${box}${al.map(([c, ic, t, v]) => `<button class="alert ${c}" data-act="go" data-v="${v}">${I(ic)}${esc(t)}</button>`).join('')}</div>`;
@@ -3938,6 +3939,32 @@ function mesResumoHTML(d){
 ACT.vercat = el => { (S.listF ||= {}).despesa = {q:'', cat:el.dataset.c, per:'mes'}; S.lanTipo = 'despesa'; if (el.dataset.k) S.mes = el.dataset.k; go('lancamentos'); };
 ACT.vertodascats = () => { S.verTodasCats = !S.verTodasCats; render(); };
 /* o mês numa frase, em português simples: é a primeira coisa do Resumo */
+/* "Saldo geral" (como no Organizze): quanto tem em todas as contas somadas + cada cartão com a fatura e o vencimento */
+function contasDoSaldo(d = D()){
+  const sb = d.perfil?.saldos || {}, desde = somaDias(TODAY, -120), pg = Object.values(pgCfg()?.contas || {}).filter(x => x.tipo === 'BANK').map(x => x.banco);
+  return [...new Set([...Object.keys(sb), ...pg, ...allTx(d).filter(t => !t.cardId && !t.viaCartao && t.data >= desde).map(t => bancoDe(t)).filter(Boolean)])].sort(); }
+function faturaAtualDe(c, d = D()){
+  const venc = dueDateFor(c, TODAY), k = venc.slice(0, 7), ag = agoraDoBanco(c, infoCartao(c, d));
+  const v = ag ? +ag.atual : r2(sum(allTx(d).filter(t => t.cardId === c.id && t.tipo === 'despesa' && t.data.slice(0, 7) === k), t => t.valor));
+  return {venc, valor:r2(v)}; }
+function saldoGeralHTML(d){
+  if (S.demo && !saldoInfo(d) && !cartoes(d).length) return '';
+  const s = saldoInfo(d), contas = contasDoSaldo(d), fimMes = MESES[NOW.getMonth()].toLowerCase();
+  const esq = s ? `<div class="ch"><div><h2>Saldo geral</h2><small>contas somadas</small></div><span class="grow"></span><button class="btn sm ghost" data-act="saldo">${I('edit')} Ajustar</button></div>
+      <div class="big b2 ${s.agora < 0 ? 'neg' : ''}" style="margin:4px 0 2px">${big(s.agora)}</div><div class="sub">no fim de ${fimMes}, depois das contas: <b class="${s.previsto < 0 ? 'neg' : ''}">${money(s.previsto)}</b></div>
+      <div class="rows" style="margin-top:10px">${Object.entries(s.porBanco).map(([b, x]) => `<div class="row"><span class="nm"><i class="dot" style="background:${bancoCor(b)}"></i> ${esc(b)}</span><span class="val ${x.valor < 0 ? 'neg' : ''}">${money(x.valor)}</span></div>`).join('')}</div>`
+    : `<div class="ch"><div><h2>Saldo geral</h2><small>digite quanto tem hoje em cada conta; depois o app atualiza sozinho</small></div></div>
+      <form id="sgForm" class="rows" style="margin-top:6px">${(contas.length ? contas : ['Minha conta']).map(b => `<label class="row" style="gap:10px"><span class="nm"><i class="dot" style="background:${bancoCor(b)}"></i> ${esc(b)}</span><input data-sg="${esc(b)}" inputmode="decimal" placeholder="R$ 0,00" style="width:130px;height:34px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:var(--surface);text-align:right"></label>`).join('')}
+      <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="btn sm" data-act="saldoinline">Salvar saldos</button></div></form>`;
+  const cs = cartoes(d).map(c => ({c, f:faturaAtualDe(c, d), l:limiteDe(c, d), u:usado(c, d)}));
+  const dir = cs.length ? `<div class="ch"><div><h2>Meus cartões</h2><small>faturas abertas</small></div><span class="grow"></span><button class="btn sm ghost" data-act="go" data-v="cartoes">Ver cartões</button></div>
+      <div class="big b2" style="margin:4px 0 2px">${big(sum(cs, x => x.f.valor))}</div>      <div class="rows" style="margin-top:10px">${cs.map(x => `<div class="row" style="cursor:pointer" data-act="cardver" data-id="${esc(x.c.id)}"><span class="nm"><i class="dot" style="background:${bancoCor(bancoCanon(x.c.banco))}"></i> ${esc(x.c.nome)}<small>vence ${fmtD(x.f.venc)}${x.l ? ` · livre ${money(r2(x.l - x.u), 0)}` : ''}</small></span><span class="val">${money(x.f.valor)}</span></div>`).join('')}</div>` : '';
+  return `<div class="grid" style="margin-bottom:16px"><article class="card ${dir ? 'c6' : 'c12'}">${esq}</article>${dir ? `<article class="card c6">${dir}</article>` : ''}</div>`; }
+ACT.cardver = el => { S.cardSel = el.dataset.id; go('cartoes'); };
+ACT.saldoinline = async (el, ev) => { ev?.preventDefault?.(); if (!guard()) return; const novos = {};
+  document.querySelectorAll('#sgForm [data-sg]').forEach(i => { const v = i.value.trim(); if (!v) return; const n = parseAmt(v); if (!isNaN(n)) novos[i.dataset.sg] = {valor:r2(n), data:TODAY, fonte:'manual'}; });
+  if (!Object.keys(novos).length) { toast('Digite o saldo de pelo menos uma conta.'); return; }
+  try { await mudaPerfil(p => { p.saldos = {...(p.saldos || {}), ...novos}; delete p.saldo; }); toast('Saldos salvos. Daqui para frente o app atualiza sozinho.'); render(); } catch (er) { toast('Não salvou: ' + dbMsg(er)); } };
 function fraseMesHTML(d){
   const k = S.mes, T = totaisMes(k, d), nm = MESES[+k.slice(5) - 1].toLowerCase(); if (!T.entradas && !T.saidas) return '';
   let f = `Em ${nm} entrou <b>${money(T.entradas, 0)}</b> e saiu <b>${money(T.saidas, 0)}</b>.`;
