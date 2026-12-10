@@ -819,6 +819,14 @@ a{color:var(--me)}
 .catrow .bar{height:5px;border-radius:5px;background:var(--track);margin-top:5px;overflow:hidden}
 .catrow .bar i{display:block;height:100%;border-radius:5px}
 .catrow b{font-weight:600;font-size:13.5px;white-space:nowrap}
+button.catrow{width:100%;text-align:left;background:none;border:0;border-radius:10px;color:inherit;font:inherit;cursor:pointer;padding:7px 6px;margin:0 -6px;width:calc(100% + 12px)}
+button.catrow:hover{background:var(--track)}
+.tres{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0 4px}
+.tres>div{background:var(--track);border-radius:12px;padding:10px 12px;min-width:0}
+.tres small{display:block;color:var(--text-2);font-size:12px}
+.tres b{display:block;font-size:18px;font-weight:700;margin-top:2px;white-space:nowrap}
+.explica{font-size:13px;line-height:1.5;color:var(--text-2);margin:10px 0 0}
+.explica b{color:var(--text)}
 .catrow span{font-size:13px}
 .months{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;align-items:end;height:150px;margin-top:12px;position:relative}
 .months .mcol{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%;gap:6px;font-size:11.5px;color:var(--muted);cursor:pointer}
@@ -1452,9 +1460,10 @@ function vVisao(){
   const tab = VTABS.some(t => t.id === S.vtab) ? S.vtab : 'resumo', anim = S.vtabAnim; S.vtabAnim = false;
   const grid = s => s.trim() ? `<div class="grid" style="margin-bottom:16px">${s}</div>` : '';  const pane = {
     // Resumo enxuto: quanto ainda dá para gastar, o que precisa de atenção e o que falta pagar. O detalhe de cada número fica nas outras abas
-    resumo:() => salarioCardHTML(d) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + grid(cContas('c12')),
+    resumo:() => salarioCardHTML(d) + vis('mesresumo', () => mesResumoHTML(d)) + vis('margem', () => quantoPossoHTML(d)) + vis('alertas', () => alertasHTML(d)) + grid(cContas('c12')),
     dinheiro:() => vis('margem', () => margemHTML(d)) + vis('salario', () => ateSalarioHTML(d)) + grid(cSaldo()) + emprestimosHTML(d) + vis('dinheiro', () => dinheiroHTML(d)) + grid(vis('patrimonio', () => patrimonioHTML(d)) + vis('previsao', () => projecaoHTML(d))),
-    gastos:() => { const comp = comprometidoHTML(d); return vis('divididos', () => divididosHTML(d)) + vis('semana', () => semanaHTML(d)) + vis('kpis', () => kpisAntigos(M, d)) + vis('fechamento', () => fechamentoCardHTML(d)) + grid(cMes6(comp ? 'c6' : 'c12') + comp) + grid(vis('dozemeses', () => dozeMesesHTML(d)) + ondeGastaHTML(d)); },
+    // primeiro o que responde "para onde foi o dinheiro"; as ferramentas (limites, divisão com amigos) ficam depois
+    gastos:() => { const comp = comprometidoHTML(d); return grid(cMes6(comp ? 'c6' : 'c12') + comp) + grid(ondeGastaHTML(d)) + vis('kpis', () => kpisAntigos(M, d)) + grid(vis('dozemeses', () => dozeMesesHTML(d))) + vis('fechamento', () => fechamentoCardHTML(d)) + vis('semana', () => semanaHTML(d)) + vis('divididos', () => divididosHTML(d)); },
     economizar:() => vis('dicas', () => dicasHTML(d)) + vis('divisao', () => divisaoHTML(d)) + pixOrgHTML(d) +vis('fontes', () => dicasFontesHTML(d)) + grid(assinaturasHTML(d)),
     casa:() => grid(cDivisao() + cMoradia()),
     mais:() => grid(vis('antigos', () => blocosAntigos(M, d) + blocosExtra(M, d))),   // cinema tem aba própria no menu
@@ -3658,7 +3667,8 @@ function alertasIntel0(d){
     const ref = lj && lj.length >= 2 ? med(lj) : med(a), k = chaveLoja(t.desc); if (foraLoja[k] && foraLoja[k].valor >= t.valor) return;
     foraLoja[k] = {valor:t.valor, a:{cor:'orange', ic:'alert', t:'Gasto fora do padrão', txt:`${marca(t)}: ${money(t.valor)} em ${fmtD(dc(t))} (${fmt(t.valor / ref, 1)}x o que você costuma gastar ${lj && lj.length >= 2 ? 'nesse lugar' : 'em ' + catOf('despesa', t.cat).nome.toLowerCase()})`}}; });
   Object.values(foraLoja).forEach(x => out.push(x.a));
-  const vistos = {}; desp.filter(t => dc(t) >= ini30 && !parcelaDe(t) && t.valor > 0).forEach(t => { const k = dc(t) + '|' + t.valor + '|' + chaveLoja(t.desc); (vistos[k] ||= []).push(t); });
+  // dois Pix iguais para a mesma pessoa no mesmo dia é comum (racha, corte + gorjeta): não é cobrança duplicada
+  const vistos = {}; desp.filter(t => dc(t) >= ini30 && !parcelaDe(t) && t.valor > 0 && !(!ehCartaoTx(t) && RE_TRANSF.test(norm(t.desc)))).forEach(t => { const k = dc(t) + '|' + t.valor + '|' + chaveLoja(t.desc); (vistos[k] ||= []).push(t); });
   Object.values(vistos).filter(l => l.length > 1).forEach(l => out.push({cor:'red', ic:'alert', t:'Possível cobrança duplicada', txt:`${marca(l[0])}: ${money(l[0].valor)} ${l.length} vezes em ${fmtD(dc(l[0]))}. Confira no banco.`}));
   assinaturas(d).filter(x => x.anterior && x.valor > x.anterior * 1.05).forEach(x => out.push({cor:'orange', ic:'trend', t:'Assinatura mais cara', txt:`${x.nome}: de ${money(x.anterior)} para ${money(x.valor)}`}));
   const tar = desp.filter(t => dc(t) >= dAtras(60) && /tarifa|cesta de servic|pacote de servic|anuidade|manutencao de conta|taxa de manutencao/.test(norm(t.desc)));
@@ -3673,15 +3683,18 @@ function alertasIntel0(d){
 /* alerta já visto: some por 30 dias (fica guardado na parte pessoal) */
 const chaveAlerta = a => { let h = 0; for (const ch of a.t + '|' + a.txt) h = (h * 31 + ch.charCodeAt(0)) | 0; return 'a' + (h >>> 0).toString(36); };
 const alertaVisto = (d, a) => { const v = d.perfil?.alertasOk?.[chaveAlerta(a)]; return v && diasDesde(v) < 30; };
-function alertasHTML(d){ const todos = alertasIntel(d), l = todos.filter(a => !alertaVisto(d, a)); if (!l.length) return '';
-  return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><h2>Alertas</h2><span class="grow"></span><small>${l.length}${todos.length > l.length ? ` · ${todos.length - l.length} já visto(s)` : ''}</small></div>
-    <div class="rows">${l.map(a => `<div class="row"><span class="nm" style="white-space:normal"><span class="tag ${a.cor === 'red' ? 'warn' : ''}" style="margin-right:6px">${I(a.ic)}</span><b>${esc(a.t)}</b><small style="display:block;margin:2px 0 0 0">${esc(a.txt)}</small></span>
+function alertasHTML(d){ const todos = alertasIntel(d), l0 = todos.filter(a => !alertaVisto(d, a)); if (!l0.length) return '';
+  const l = [...l0].sort((a, b) => (a.cor === 'red' ? 0 : 1) - (b.cor === 'red' ? 0 : 1)), ver = S.verAlertas ? l : l.slice(0, 3);   // os mais sérios primeiro; só 3 de cada vez
+  return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>Vale conferir</h2><small>coisas fora do comum nos últimos 30 dias · “Ok, já vi” esconde por 30 dias</small></div><span class="grow"></span><small>${l.length}${todos.length > l.length ? ` · ${todos.length - l.length} já visto(s)` : ''}</small></div>
+    ${l.length > 3 ? `<div style="margin-top:6px"><button class="btn sm ghost" data-act="veralertas">${S.verAlertas ? 'Mostrar menos' : `Ver todos os ${l.length}`}</button></div>` : ''}
+    <div class="rows">${ver.map(a => `<div class="row"><span class="nm" style="white-space:normal"><span class="tag ${a.cor === 'red' ? 'warn' : ''}" style="margin-right:6px">${I(a.ic)}</span><b>${esc(a.t)}</b><small style="display:block;margin:2px 0 0 0">${esc(a.txt)}</small></span>
       <span class="acts"><button class="btn sm ghost" data-act="alertaok" data-k="${chaveAlerta(a)}" title="Esconder este alerta por 30 dias">Ok, já vi</button></span></div>`).join('')}</div></article></div>`; }
+ACT.veralertas = () => { S.verAlertas = !S.verAlertas; render(); };
 ACT.alertaok = async el => { if (!guard()) return; const p = clone(S.perfil); p.alertasOk ||= {}; p.alertasOk[el.dataset.k] = TODAY;
   Object.keys(p.alertasOk).forEach(k => { if (diasDesde(p.alertasOk[k]) > 60) delete p.alertasOk[k]; });   // limpa os antigos
   const w = writePerfil(p); render(); try { await w; } catch (e) { toast('Não salvou: ' + dbMsg(e)); } };
 /* escolher quais cards aparecem na Visão geral */
-const CARDS_VISAO = [['divididos', 'Gastos divididos com amigos (Gastos)'], ['margem','Quanto ainda posso gastar (Resumo) e a conta completa (Meu dinheiro)'], ['alertas', 'Alertas (Resumo)'], ['salario', 'Até o salário (Meu dinheiro)'], ['kpis', 'Entradas, despesas, balanço e “liberou este mês” (Gastos)'], ['semana', 'Limites da semana, ex.: delivery (Gastos)'], ['dicas', 'Onde dá para economizar (dicas)'], ['divisao', 'Para onde vai a renda (50/30/20) e sobra de cada mês'], ['fontes', 'Dicas de quem entende (com fontes)'], ['dinheiro', 'Onde está meu dinheiro'], ['patrimonio', 'Patrimônio líquido'], ['previsao', 'Previsão do saldo (60 dias)'], ['fechamento', 'Fechamento do mês anterior'], ['dozemeses', 'Entradas x saídas em 12 meses'],['antigos', 'Cartões, investimentos, metas e planilha (resumos)']];
+const CARDS_VISAO = [['mesresumo', 'O mês: entrou, saiu, sobrou e para onde foi (Resumo)'],['divididos', 'Gastos divididos com amigos (Gastos)'], ['margem','Quanto ainda posso gastar (Resumo) e a conta completa (Meu dinheiro)'], ['alertas', 'Alertas (Resumo)'], ['salario', 'Até o salário (Meu dinheiro)'], ['kpis', 'Entradas, despesas, balanço e “liberou este mês” (Gastos)'], ['semana', 'Limites da semana, ex.: delivery (Gastos)'], ['dicas', 'Onde dá para economizar (dicas)'], ['divisao', 'Para onde vai a renda (50/30/20) e sobra de cada mês'], ['fontes', 'Dicas de quem entende (com fontes)'], ['dinheiro', 'Onde está meu dinheiro'], ['patrimonio', 'Patrimônio líquido'], ['previsao', 'Previsão do saldo (60 dias)'], ['fechamento', 'Fechamento do mês anterior'], ['dozemeses', 'Entradas x saídas em 12 meses'],['antigos', 'Cartões, investimentos, metas e planilha (resumos)']];
 ACT.organizar = () => { const oc = new Set(S.perfil?.ocultos || []);
   openModal(`<h3>Organizar a Visão geral</h3><p class="note" style="margin-top:0">Escolha o que aparece nas abas. As contas a pagar, o saldo previsto e a casa continuam sempre.</p><form id="mf">
     ${CARDS_VISAO.map(([id, nome]) => `<label class="check"><input type="checkbox" data-cv="${esc(id)}" ${oc.has(id) ? '' : 'checked'}> ${esc(nome)}</label>`).join('')}
@@ -3689,7 +3702,7 @@ ACT.organizar = () => { const oc = new Set(S.perfil?.ocultos || []);
   $('#mf').onsubmit = async e => { e.preventDefault(); if (!guard()) return closeModal(); const p = clone(S.perfil); p.ocultos = [...$('#mf').querySelectorAll('[data-cv]')].filter(x => !x.checked).map(x => x.dataset.cv); closeModal(); const w = writePerfil(p); render(); try { await w; toast('Visão geral organizada.'); } catch (er) { toast('Não salvou: ' + dbMsg(er)); } }; };
 
 /* 6) onde você mais gasta (por estabelecimento) */
-function marca(t){ const n = norm(t.desc);
+function marca(t0){ const t = /\|/.test(t0.desc || '') ? {...t0, desc:t0.desc.replace(/\s*\|\s*/g, ' - ').replace(/^[\s-]+/, '')} : t0, n = norm(t.desc);   // o Open Finance junta partes da descrição com "|"
   if (/ifood|\bifd\b/.test(n)) return 'iFood'; if (/99 ?food/.test(n)) return '99Food'; if (/uber ?eats/.test(n)) return 'Uber Eats'; if (/uber/.test(n)) return 'Uber'; if (/\b99 ?(ride|app|pop)\b|99app/.test(n)) return '99';
   if (/mercado ?livre|\bmercado\s?\*/.test(n)) return 'Mercado Livre'; if (/shopee/.test(n)) return 'Shopee'; if (/amazon/.test(n)) return 'Amazon'; if (/shein/.test(n)) return 'Shein'; if (/airbnb/.test(n)) return 'Airbnb';
   const pix = t.desc.match(/(?:transfer[eê]ncia enviada(?: pelo pix)?|pix enviado|pix)\s*-?\s*([A-Za-zÀ-ÿ][^-•\d]+)/i); if (pix && !/^pelo pix$/i.test(pix[1].trim())) return 'Pix para ' + pix[1].trim().split(/\s+/).slice(0, 2).map(w => w[0].toUpperCase() + w.slice(1).toLowerCase()).join(' ');
@@ -3844,15 +3857,40 @@ function margemHTML(d){ const m = margem(d); if (!m.renda) return ''; const temF
           <div class="row"><span class="nm" style="white-space:normal"><b>Sobra em ${mp} se parar de usar o cartão hoje</b><small>antes dos gastos por Pix e débito</small></span><span class="val ${m.rendaProx - m.fora - m.fatProx < 0 ? 'neg' : 'pos'}">${money(m.rendaProx - m.fora - m.fatProx)}</span></div></div></div>` : ''}
     </div>${(() => { const px = pixMensal(d); return px ? `<div class="rows" style="margin-top:10px;border-top:1px dashed var(--line);padding-top:4px"><div class="row"><span class="nm" style="white-space:normal">${I('flow')} Pix e débito do dia a dia<small>quanto costuma sair por mês (mediana de ${px.n} meses; variou de ${money(px.min, 0)} a ${money(px.max, 0)}) · só para referência, não entra nas contas acima</small></span><span class="val" style="white-space:nowrap">≈ ${money(px.mediana, 0)}/mês</span></div></div>` : ''; })()}
     <p class="note" style="margin-top:8px">As contas usam só o que é certo: o que já entrou, o que já saiu, a fatura e as contas fixas. A fatura conta no mês em que vence, então o que você compra no cartão agora pesa em ${mp}.</p></article></div>`; }
+/* Resumo: o mês em linguagem simples (entrou, saiu, sobrou) e para onde foi o dinheiro. Cada categoria abre os lançamentos dela */
+function mesResumoHTML(d){
+  const k = S.mes, T = totaisMes(k, d), M = T.M, atual = k === TODAY.slice(0, 7), nm = MESES[+k.slice(5) - 1], cats = {};
+  M.tx.filter(t => t.tipo === 'despesa').forEach(t => cats[t.cat] = (cats[t.cat] || 0) + t.valor);
+  // média dos 3 meses anteriores que têm gastos: para saber se o valor está alto ou normal
+  const ant = [1, 2, 3].map(i => shiftYM(k, -i)).filter(x => (d.months?.[x] || []).some(t => t.tipo === 'despesa')), med = {};
+  ant.forEach(x => meuMes(x, d).tx.filter(t => t.tipo === 'despesa').forEach(t => med[t.cat] = (med[t.cat] || 0) + t.valor / ant.length));
+  const lin = Object.entries(cats).map(([id, v]) => ({...catOf('despesa', id), id, v:r2(v), m:r2(med[id] || 0)}));
+  if (M.parteCasa > 0) lin.push({id:'', nome:'Sua parte da casa', cor:'#1e3a5f', ic:'home', v:r2(M.parteCasa), m:0, casa:true});
+  if (M.contasP > 0) lin.push({id:'', nome:'Contas fixas', cor:'#64748b', ic:'cal', v:r2(M.contasP), m:0, fixas:true});
+  const pos = lin.filter(c => c.v >= .01).sort((a, b) => b.v - a.v), ganhos = lin.filter(c => c.v <= -.01);
+  if (!T.entradas && !pos.length) return '';
+  const sobra = r2(T.entradas - T.saidas), mx = pos[0]?.v || 1, ver = S.verTodasCats ? pos : pos.slice(0, 6);
+  const nota = c => c.id === 'outros-d' ? ' · sem categoria: toque para organizar' : c.m >= 1 ? (c.v > c.m * 1.15 ? ` · <span class="neg">acima da média (${money(c.m, 0)})</span>` : ` · média ${money(c.m, 0)}/mês`) : '';
+  const row = c => { const p = T.saidas ? Math.round(c.v / T.saidas * 100) : 0, inner = `<span class="ci" style="background:${c.cor}22;color:${c.cor}">${I(c.ic)}</span><div><span>${esc(c.nome)} <small class="sub">· ${p}%${nota(c)}</small></span><div class="bar"><i style="width:${Math.max(2, c.v / mx * 100)}%;background:${c.cor}"></i></div></div><b class="tnum">${money(c.v)}</b>`;
+    return c.id ? `<button class="catrow" data-act="vercat" data-c="${esc(c.id)}" data-k="${k}" title="Ver os lançamentos de ${esc(c.nome)}">${inner}</button>` : `<div class="catrow">${inner}</div>`; };
+  return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>${nm}${atual ? ' até agora' : ''}</h2><small>compras no cartão contam no mês em que a fatura vence</small></div></div>
+    <div class="tres"><div><small>Entrou</small><b class="tnum pos">${money(T.entradas, 0)}</b></div><div><small>Saiu</small><b class="tnum">${money(T.saidas, 0)}</b></div><div><small>${sobra >= 0 ? 'Sobrou' : 'Faltou'}</small><b class="tnum ${sobra >= 0 ? 'pos' : 'neg'}">${money(Math.abs(sobra), 0)}</b></div></div>
+    ${pos.length ? `<div class="ch" style="margin-top:12px"><h2 style="font-size:14px">Para onde foi o dinheiro</h2><span class="grow"></span><small>toque numa categoria para ver os gastos</small></div>
+    <div>${ver.map(row).join('')}</div>${pos.length > 6 ? `<button class="btn sm ghost" data-act="vertodascats" style="margin-top:4px">${S.verTodasCats ? 'Mostrar menos' : `Ver as outras ${pos.length - 6} categorias`}</button>` : ''}` : '<p class="note" style="margin-top:8px">Nenhum gasto neste mês ainda.</p>'}
+    ${ganhos.map(c => `<p class="note" style="margin-top:8px">${I(c.ic)} ${esc(c.nome)}: você <b class="pos">ganhou ${money(-c.v)}</b> no mês (já descontado do que saiu).</p>`).join('')}</article></div>`; }
+ACT.vercat = el => { (S.listF ||= {}).despesa = {q:'', cat:el.dataset.c, per:'mes'}; S.lanTipo = 'despesa'; if (el.dataset.k) S.mes = el.dataset.k; go('lancamentos'); };
+ACT.vertodascats = () => { S.verTodasCats = !S.verTodasCats; render(); };
 /* Resumo: a pergunta do dia em um quadro só. A conta inteira fica em "Meu dinheiro" */
 function quantoPossoHTML(d){ const m = margem(d); if (!m.renda) return ''; const meta = fmt(m.meta * 100, 0), mes = MESES[+m.k.slice(5) - 1].toLowerCase();
   const fimMes = iso(new Date(NOW.getFullYear(), NOW.getMonth() + 1, 0)), a = ateSalario(d), pouco = a.ds && a.s && a.porDia < m.porDia;   // o dinheiro na conta acaba antes da margem
   return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>Quanto ainda posso gastar</h2><small>para sobrar ${meta}% da renda</small></div><span class="grow"></span><button class="btn sm ghost" data-act="vtab" data-v="dinheiro">Ver a conta ${I('chevR')}</button></div>
     <div class="grid" style="gap:14px;margin-top:10px">
       <div class="${m.cards.length ? 'c6' : 'c12'}" style="min-width:0"><div class="label">Este mês · até ${fmtD(fimMes)}</div>
-        <div class="big b2 ${m.cabe < 0 ? 'neg' : ''}">${big(Math.abs(m.cabe))}</div><div class="sub">${m.cabe < 0 ? `acima do que cabe em ${mes}` : `cerca de <b>${money(m.porDia, 0)} por dia</b>`}</div>${medidor(m.saidas, m.teto)}</div>
-      ${m.cards.length ? `<div class="c6" style="min-width:0"><div class="label">No cartão · até o fechamento${m.fecha ? ` em ${fmtD(m.fecha)}` : ''}</div>
-        <div class="big b2 ${m.cabeCartao < 0 ? 'neg' : ''}">${big(Math.abs(m.cabeCartao))}</div><div class="sub">${m.cabeCartao < 0 ? 'a próxima fatura já passou do que cabe' : 'em compras novas'}</div>${medidor(m.fatProx, Math.max(0, m.tetoCartao))}</div>` : ''}
+        <div class="big b2 ${m.cabe < 0 ? 'neg' : ''}">${big(Math.abs(m.cabe))}</div><div class="sub">${m.cabe < 0 ? `acima do limite de ${mes}` : `ainda cabem · cerca de <b>${money(m.porDia, 0)} por dia</b>`}</div>${medidor(m.saidas, m.teto)}
+        <p class="explica">Entrou <b>${money(m.renda, 0)}</b>${m.rendaEstimada ? ' (estimado)' : ''}. Para guardar ${meta}% (${money(m.renda * m.meta, 0)}), dá para gastar até <b>${money(m.teto, 0)}</b> no mês. Já saiu <b>${money(m.saidas, 0)}</b>${m.cabe < 0 ? `, então passou <b class="neg">${money(-m.cabe, 0)}</b>.` : `, então ainda cabem <b class="pos">${money(m.cabe, 0)}</b>.`}</p></div>
+      ${m.cards.length ? (() => { const mp = MESES[+m.kProx.slice(5) - 1].toLowerCase(); return `<div class="c6" style="min-width:0"><div class="label">No cartão · até o fechamento${m.fecha ? ` em ${fmtD(m.fecha)}` : ''}</div>
+        <div class="big b2 ${m.cabeCartao < 0 ? 'neg' : ''}">${big(Math.abs(m.cabeCartao))}</div><div class="sub">${m.cabeCartao < 0 ? 'a próxima fatura já passou do limite' : 'ainda cabem em compras novas'}</div>${medidor(m.fatProx, Math.max(0, m.tetoCartao))}
+        <p class="explica">A fatura que vence em ${mp} já está em <b>${money(m.fatProx, 0)}</b>. Para guardar ${meta}% da renda${m.fora > 0 ? ' depois das contas fixas' : ''}, ela deveria ficar até <b>${money(Math.max(0, m.tetoCartao), 0)}</b>${m.cabeCartao < 0 ? `: já passou <b class="neg">${money(-m.cabeCartao, 0)}</b>.` : `: dá para comprar mais <b class="pos">${money(m.cabeCartao, 0)}</b> no cartão.`}</p></div>`; })() : ''}
     </div>${(() => { const A = amigosNoMes(m.k, d); return A.total >= .01 ? `<p class="note" style="margin-top:8px">${I('users')} Seu gasto real em ${mes}: <b>${money(A.real)}</b>. Já descontei ${money(A.total)} que são dos amigos (${money(A.aReceber)} ainda a receber). Gastos cheios: ${money(A.cheio)}.</p>` : ''; })()}${pouco ? `<p class="note" style="margin-top:8px">${I('alert')} Atenção: até o salário (${fmtD(a.ns)}) a conta só cobre ${money(Math.max(0, a.porDia), 0)} por dia.</p>` : ''}</article></div>`; }
 ACT.metasobra = () => { const v = metaSobra(D());
   openModal(`<h3>Meta de sobra</h3><p class="note" style="margin-top:0">Quanto da renda você quer que sobre todo mês (para guardar, investir ou quitar dívidas). A regra 50/30/20 sugere 20%; comece pelo que é possível e suba aos poucos.</p>
