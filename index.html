@@ -1300,8 +1300,9 @@ function meuMes(k, d = D()){
   const fixas = (d.perfil?.contas || []).map(c => { const pg = d.perfil?.pagas?.[k]?.[c.id]; return {...c, valor:pg != null ? +pg : +c.valor, pago:pg != null}; });
   const contasP = sum(fixas, c => c.valor);
   const casa = casaMes(k, d), parteCasa = d.uid ? (casa.parte[d.uid] || 0) : 0;
-  const sobra = r2(renda - parteCasa - contasP - diaadia - investido);
-  return {tx, receitas, renda, rendaEstimada:renda !== receitas && renda > 0, diaadia, investido, fixas, contasP, casa, parteCasa, sobra};
+  // resgate não é renda: tirar mais dos investimentos do que guardou não aumenta a sobra (só o que foi guardado a diminui)
+  const resgatado = r2(Math.max(0, -investido)), sobra = r2(renda - parteCasa - contasP - diaadia - Math.max(0, investido));
+  return {tx, receitas, renda, rendaEstimada:renda !== receitas && renda > 0, diaadia, investido, resgatado, fixas, contasP, casa, parteCasa, sobra};
 }
 
 /* ---------- interface ---------- */
@@ -1406,6 +1407,7 @@ function vVisao(){
         <div style="border-left:1px solid var(--line);padding-left:16px;margin-bottom:8px">
           ${M.renda ? `<div class="trend ${M.sobra < 0 ? 'neg' : ''}">${I(M.sobra < 0 ? 'trendD' : 'trend')} ${pctS(Math.abs(M.sobra) / M.renda)} da renda ${M.sobra < 0 ? 'faltando' : 'livre'}</div>` : ''}
           <div class="sub">o que sobra depois de pagar tudo do mês${segs.some(s => s[0] === 'Investido' && s[1] > 0) ? ' e do que você já investiu' : ''}</div></div></div>
+      ${M.resgatado >= 1 ? `<p class="note" style="margin-top:8px">${I('flow')} Neste mês você tirou <b>${money(M.resgatado)}</b> a mais dos investimentos do que guardou. Isso não conta como renda, então não entra na sobra.</p>` : ''}
       <div class="segbar">${segs.map(([, v, c]) => v > 0 ? `<i style="flex:${v};background:${c}"></i>` : '').join('')}${M.renda < base ? `<i style="flex:${base - M.renda};background:var(--neg);opacity:.35"></i>` : ''}</div>
       <div class="legend">
         <div><small>${M.rendaEstimada ? 'Renda informada' : 'Entradas'}</small><b class="tnum">${money(M.renda)}<span data-act="renda">${I('edit','edit')}</span></b></div>
@@ -2730,9 +2732,11 @@ function txModal(t, o = {}){
       ${a?.modo === 'acao' ? `<label class="field"><span>Cotas compradas</span><input id="fq" inputmode="decimal" value="${esc(st.qty)}"></label>` : ''}</div>` : ''}
     ${!ed && !(st.card && +st.parc > 1) && !st.casa ? `<label class="field"><span>Repetir todo mês?</span><select id="frep"><option value="1">Não, só uma vez</option>${[2,3,6,12,24].map(n => `<option value="${n}" ${+st.rep === n ? 'selected' : ''}>Sim, por ${n} meses</option>`).join('')}</select></label>` : ''}
     ${!st.casa && !st.card ? `<label class="field"><span>Banco / conta</span><select id="fbk"><option value="">Não informar</option>${bancoOpts(st.banco, bancosUsados(d))}</select></label>` : ''}
+    ${ed && t.tipo === 'despesa' && t.valor > 0 && devolvidoDe(t.id, d) ? `<p class="note" style="margin-top:-4px">${I('users')} Os amigos devolveram <b class="pos">${money(devolvidoDe(t.id, d))}</b>: você pagou <b>${money(t.valor - devolvidoDe(t.id, d))}</b> deste gasto.</p>` : ''}
+    ${ed && t.reembDe ? `<p class="note" style="margin-top:-4px">${I('flow')} Devolvido por um gasto: abate “${esc(allTx(d).find(x => x.id === t.reembDe)?.desc || 'gasto')}”. Para desfazer, abra o gasto e toque em “Me devolveram parte”.</p>` : ''}
     ${ed && t.cardId ? `<p class="note" style="margin-top:-4px">Compra no cartão ${esc(cardOf(t.cardId)?.nome || '')}, na fatura que vence em ${fmtD(t.data)}.</p>` : ''}
     <p class="err" id="fe"></p>
-    <div class="mfoot">${ed ? `<button type="button" class="btn ghost left" data-act="deltx" data-id="${esc(t.id)}">${I('trash')} Excluir</button>` : ''}${ed && t.tipo === 'despesa' && t.valor > 0 && !t.reembolso ? `<button type="button" class="btn ghost" data-act="dividirtx" data-id="${esc(t.id)}" title="Você pagou e os amigos vão mandar a parte deles por Pix">${I('users')} Dividir com amigos</button>` : ''}${ed && !t.cardId && !t.viaCartao && t.tipo === 'despesa' && t.valor > 0 && !t.reembolso ? `<button type="button" class="btn ghost" data-act="emprestei" data-id="${esc(t.id)}" title="Não é gasto: a pessoa vai te devolver">${I('flow')} Emprestei (vai voltar)</button>` : ''}${ed && t.tipo === 'receita' ? `<button type="button" class="btn ghost" data-act="emprestei" data-id="${esc(t.id)}" title="Não é renda: alguém te devolvendo um empréstimo">${I('flow')} É devolução de empréstimo</button>` : ''}<button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">${ed ? 'Salvar' : 'Lançar'}</button></div></form>`; };
+    <div class="mfoot">${ed ? `<button type="button" class="btn ghost left" data-act="deltx" data-id="${esc(t.id)}">${I('trash')} Excluir</button>` : ''}${ed && t.tipo === 'despesa' && t.valor > 0 && !t.reembolso ? `<button type="button" class="btn ghost" data-act="reembtx" data-id="${esc(t.id)}" title="Ligar os Pix (ou o dinheiro) que os amigos mandaram por este gasto">${I('users')} Me devolveram parte</button>` : ''}${ed && !t.cardId && !t.viaCartao && t.tipo === 'despesa' && t.valor > 0 && !t.reembolso ? `<button type="button" class="btn ghost" data-act="emprestei" data-id="${esc(t.id)}" title="Não é gasto: a pessoa vai te devolver">${I('flow')} Emprestei (vai voltar)</button>` : ''}${ed && t.tipo === 'receita' ? `<button type="button" class="btn ghost" data-act="emprestei" data-id="${esc(t.id)}" title="Não é renda: alguém te devolvendo um empréstimo">${I('flow')} É devolução de empréstimo</button>` : ''}<button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">${ed ? 'Salvar' : 'Lançar'}</button></div></form>`; };
   const read = () => { const g = id => $('#' + id); if (g('fd')) st.desc = g('fd').value; if (g('fv')) st.valor = g('fv').value; if (g('fdt')) st.data = g('fdt').value; if (g('fc')) st.cat = g('fc').value;
     if (g('fcasa')) st.casa = g('fcasa').checked; if (g('fpg')) st.card = g('fpg').value; if (g('fpar')) st.parc = g('fpar').value; if (g('frep')) st.rep = g('frep').value; if (g('fat')) st.ativo = g('fat').value; if (g('fq')) st.qty = g('fq').value; if (g('fbk')) st.banco = g('fbk').value; };
   const draw = () => { $('#modal').innerHTML = body(); wire(); };
@@ -3661,11 +3665,12 @@ function alertasIntel0(d){
   // "fora do padrão": comparado com a própria loja (restaurante não é comparado com padaria). Loja nova: só se for maior que quase tudo da categoria. Um alerta por loja
   const porLoja = {}, p90 = a => { const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length * .9)]; };
   desp.filter(t => dc(t) < ini30 && !parcelaDe(t)).forEach(t => (porLoja[chaveLoja(t.desc)] ||= []).push(t.valor));
-  const foraLoja = {};
-  desp.filter(t => dc(t) >= ini30 && !parcelaDe(t) && t.valor >= 100 && t.cat !== 'outros-d' && !RE_TRANSF.test(norm(t.desc))).forEach(t => { const a = porCat[t.cat], lj = porLoja[chaveLoja(t.desc)];
-    const fora = lj && lj.length >= 2 ? t.valor > 2.5 * med(lj) : !!(a && a.length >= 5 && t.valor > 3 * med(a) && t.valor > 1.5 * p90(a)); if (!fora) return;
-    const ref = lj && lj.length >= 2 ? med(lj) : med(a), k = chaveLoja(t.desc); if (foraLoja[k] && foraLoja[k].valor >= t.valor) return;
-    foraLoja[k] = {valor:t.valor, a:{cor:'orange', ic:'alert', t:'Gasto fora do padrão', txt:`${marca(t)}: ${money(t.valor)} em ${fmtD(dc(t))} (${fmt(t.valor / ref, 1)}x o que você costuma gastar ${lj && lj.length >= 2 ? 'nesse lugar' : 'em ' + catOf('despesa', t.cat).nome.toLowerCase()})`}}; });
+  // vale o que você pagou de verdade: o que os amigos devolveram por aquele gasto já sai
+  const foraLoja = {}, rm = mapaReemb(d), liq = t => r2(t.valor - (rm[t.id] || 0));
+  desp.filter(t => dc(t) >= ini30 && !parcelaDe(t) && liq(t) >= 100 && t.cat !== 'outros-d' && !RE_TRANSF.test(norm(t.desc))).forEach(t => { const a = porCat[t.cat], lj = porLoja[chaveLoja(t.desc)], v = liq(t);
+    const fora = lj && lj.length >= 2 ? v > 2.5 * med(lj) : !!(a && a.length >= 5 && v > 3 * med(a) && v > 1.5 * p90(a)); if (!fora) return;
+    const ref = lj && lj.length >= 2 ? med(lj) : med(a), k = chaveLoja(t.desc); if (foraLoja[k] && foraLoja[k].valor >= v) return;
+    foraLoja[k] = {valor:v, a:{cor:'orange', ic:'alert', t:'Gasto fora do padrão', txId:t.id, txt:`${marca(t)}: ${money(v)} em ${fmtD(dc(t))} (${fmt(v / ref, 1)}x o que você costuma gastar ${lj && lj.length >= 2 ? 'nesse lugar' : 'em ' + catOf('despesa', t.cat).nome.toLowerCase()})`}}; });
   Object.values(foraLoja).forEach(x => out.push(x.a));
   // dois Pix iguais para a mesma pessoa no mesmo dia é comum (racha, corte + gorjeta): não é cobrança duplicada
   const vistos = {}; desp.filter(t => dc(t) >= ini30 && !parcelaDe(t) && t.valor > 0 && !(!ehCartaoTx(t) && RE_TRANSF.test(norm(t.desc)))).forEach(t => { const k = dc(t) + '|' + t.valor + '|' + chaveLoja(t.desc); (vistos[k] ||= []).push(t); });
@@ -3688,7 +3693,7 @@ function alertasHTML(d){ const todos = alertasIntel(d), l0 = todos.filter(a => !
   return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>Vale conferir</h2><small>coisas fora do comum nos últimos 30 dias · “Ok, já vi” esconde por 30 dias</small></div><span class="grow"></span><small>${l.length}${todos.length > l.length ? ` · ${todos.length - l.length} já visto(s)` : ''}</small></div>
     ${l.length > 3 ? `<div style="margin-top:6px"><button class="btn sm ghost" data-act="veralertas">${S.verAlertas ? 'Mostrar menos' : `Ver todos os ${l.length}`}</button></div>` : ''}
     <div class="rows">${ver.map(a => `<div class="row"><span class="nm" style="white-space:normal"><span class="tag ${a.cor === 'red' ? 'warn' : ''}" style="margin-right:6px">${I(a.ic)}</span><b>${esc(a.t)}</b><small style="display:block;margin:2px 0 0 0">${esc(a.txt)}</small></span>
-      <span class="acts"><button class="btn sm ghost" data-act="alertaok" data-k="${chaveAlerta(a)}" title="Esconder este alerta por 30 dias">Ok, já vi</button></span></div>`).join('')}</div></article></div>`; }
+      <span class="acts">${a.txId ? `<button class="btn sm ghost" data-act="reembtx" data-id="${esc(a.txId)}" title="Os amigos mandaram parte desse valor">Me devolveram parte</button>` : ''}<button class="btn sm ghost" data-act="alertaok" data-k="${chaveAlerta(a)}" title="Esconder este alerta por 30 dias">Ok, já vi</button></span></div>`).join('')}</div></article></div>`; }
 ACT.veralertas = () => { S.verAlertas = !S.verAlertas; render(); };
 ACT.alertaok = async el => { if (!guard()) return; const p = clone(S.perfil); p.alertasOk ||= {}; p.alertasOk[el.dataset.k] = TODAY;
   Object.keys(p.alertasOk).forEach(k => { if (diasDesde(p.alertasOk[k]) > 60) delete p.alertasOk[k]; });   // limpa os antigos
@@ -4037,7 +4042,7 @@ async function virarReembolso(lista, g){ const d = D(), alvo = dataGastoGrupo(g,
   await Promise.all([...mud].map(k => writeMonth(k, S.months[k]))); return lista.length; }
 async function desfazerReembolso(lista){ const mud = new Set();
   for (const t of lista) { const k0 = t.data.slice(0, 7), dt = dCx(t), k = dt.slice(0, 7), n = {...t, tipo:'receita', valor:Math.abs(t.valor), cat:t.catAntes || 'amigos-r', data:dt};
-    ['grupo', 'reembolso', 'dataCaixa', 'catAntes'].forEach(x => delete n[x]);
+    ['grupo', 'reembolso', 'reembDe', 'dataCaixa', 'catAntes'].forEach(x => delete n[x]);
     S.months[k0] = (S.months[k0] || []).filter(x => x.id !== t.id); S.months[k] = (S.months[k] || []).concat(n); mud.add(k0); mud.add(k); }
   await Promise.all([...mud].map(k => writeMonth(k, S.months[k]))); }
 /* roda depois de cada importação (extrato ou Open Finance) e ao salvar uma viagem: Pix dos amigos viram reembolso; reembolso vai para o mês do gasto */
@@ -4108,6 +4113,44 @@ ACT.grupodesf = async el => { if (!guard()) return; const t = allTx().find(x => 
 // encerrar: ninguém mais vai pagar. O que faltou receber volta a ser gasto seu (e reabrir desfaz)
 ACT.grupofim = async el => { if (!guard()) return; const p = clone(S.perfil), g = (p.divididos || []).find(x => x.id === el.dataset.id); if (!g) return;
   g.fechado = !g.fechado; try { await writePerfil(p); await ajustarGrupos(); render(); toast(g.fechado ? 'Encerrada: o que faltou receber voltou a contar como gasto seu.' : 'Reaberta.'); } catch (e) { toast('Não salvou: ' + dbMsg(e)); } };
+/* ===== devolvido de um gasto: Pix (ou dinheiro) que os amigos mandaram por uma compra específica =====
+   O Pix deixa de ser renda e vira um abatimento negativo na mesma categoria e no mesmo mês do gasto: o que sobra é o quanto você pagou de verdade */
+const mapaReemb = d => memo(d, 'reembMap', () => { const m = {}; allTx(d).forEach(t => { if (t.reembDe) m[t.reembDe] = r2((m[t.reembDe] || 0) - t.valor); }); return m; });
+const devolvidoDe = (id, d = D()) => mapaReemb(d)[id] || 0;
+const reembDoGasto = (id, d = D()) => allTx(d).filter(t => t.reembDe === id);
+// Pix recebidos de pessoas, de 3 dias antes até 45 dias depois do gasto, que ainda contam como entrada
+function pixParaReemb(g, d = D()){ const dt = g.buyDate || g.data, ini = somaDias(dt, -3), fim = somaDias(dt, 45), t0 = parseISO(dt);
+  return allTx(d).filter(t => t.tipo === 'receita' && ['outros-r', 'amigos-r', 'reembolso'].includes(t.cat) && pessoaDoPix(t.desc) && !ehMinhaTransf(t.desc, d) && dCx(t) >= ini && dCx(t) <= fim)
+    .sort((a, b) => Math.abs(parseISO(dCx(a)) - t0) - Math.abs(parseISO(dCx(b)) - t0)).slice(0, 40); }
+async function ligarReembolsos(g, pix, dinheiro = 0){ const mud = new Set(), k = g.data.slice(0, 7);
+  for (const t of pix) { const k0 = t.data.slice(0, 7); S.months[k0] = (S.months[k0] || []).filter(x => x.id !== t.id); mud.add(k0);
+    S.months[k] = (S.months[k] || []).concat({...t, tipo:'despesa', valor:-Math.abs(t.valor), cat:g.cat, reembDe:g.id, reembolso:true, data:g.data, dataCaixa:dCx(t), catAntes:t.catAntes || t.cat,
+      fpOrig:t.fpOrig || t.fp || fpOf(dCx(t), Math.abs(t.valor), t.desc)}); mud.add(k); }   // a marca do Pix original: reimportar o extrato não duplica
+  if (dinheiro >= .01) { S.months[k] = (S.months[k] || []).concat({id:rid(), tipo:'despesa', desc:`Devolvido em dinheiro · ${baseDesc(g.desc).slice(0, 40)}`, valor:-r2(dinheiro), data:g.data, cat:g.cat, origem:'manual', reembDe:g.id, reembolso:true, semCaixa:true, fp:fpOf(g.data, -dinheiro, 'devolvido em dinheiro ' + g.id)}); mud.add(k); }   // dinheiro em mão: não mexe no saldo do banco
+  await Promise.all([...mud].map(x => writeMonth(x, S.months[x]))); }
+async function desligarReembolso(t){ if (t.dataCaixa || t.fpOrig) return desfazerReembolso([t]);   // Pix: volta a ser entrada
+  const k = t.data.slice(0, 7); S.months[k] = (S.months[k] || []).filter(x => x.id !== t.id); await writeMonth(k, S.months[k]); }   // dinheiro: some
+function reembModal(g){ const d = D(), lig = reembDoGasto(g.id, d), cand = pixParaReemb(g, d), dt = g.buyDate || g.data, pess = +g.dividido || 0;
+  const nome = t => nomeBonito(pessoaDoPix(t.desc)?.nome || '') || t.desc.slice(0, 30);
+  openModal(`<h3>Quanto te devolveram</h3><p class="note" style="margin-top:0"><b>${esc(dispDesc(g))}</b> · ${money(g.valor)} em ${fmtD(dt)}. Marque os Pix que os amigos mandaram por este gasto: eles deixam de contar como renda e abatem o gasto.</p><form id="mf">
+    ${lig.length ? `<div class="label" style="margin-top:4px">Já ligados</div><div class="rows">${lig.map(t => `<div class="row"><span class="nm">${t.dataCaixa ? `Pix de ${esc(nome(t))}` : 'Em dinheiro'}<small>${fmtD(dCx(t))}</small></span><span class="val pos">${money(-t.valor)}</span><span style="flex:none"><button type="button" class="btn sm ghost" data-act="reembdesl" data-t="${esc(t.id)}" data-g="${esc(g.id)}">Desligar</button></span></div>`).join('')}</div>` : ''}
+    <div class="label" style="margin-top:10px">Pix recebidos perto dessa data</div>
+    ${cand.length ? `<div style="max-height:260px;overflow:auto">${cand.map(t => `<label class="check" style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-rp="${esc(t.id)}" data-v="${t.valor}"> <span style="flex:1">${esc(nome(t))} <small class="sub">· ${fmtD(dCx(t))}</small></span><b class="tnum">${money(t.valor)}</b></label>`).join('')}</div>`
+      : `<p class="note">Nenhum Pix de pessoas entre ${fmtD(somaDias(dt, -3))} e ${fmtD(somaDias(dt, 45))} ainda como entrada.</p>`}
+    <div class="two" style="margin-top:8px"><label class="field"><span>Recebi em dinheiro (R$)</span><input id="rmd" inputmode="decimal" placeholder="0,00"></label><label class="field"><span>Dividido entre (contando você)</span><input id="rmp" type="number" min="1" max="30" value="${pess || ''}" placeholder="opcional"></label></div>
+    <div id="rmres" class="tres"></div>
+    <p class="err" id="fe"></p><div class="mfoot"><button type="button" class="btn ghost" data-act="close">Cancelar</button><button class="btn">Salvar</button></div></form>`);
+  const calc = () => { const marc = [...$('#mf').querySelectorAll('[data-rp]:checked')].reduce((s, x) => s + +x.dataset.v, 0), din = parseAmt($('#rmd').value || '') || 0, dev = r2(devolvidoDe(g.id) + marc + din), n = +$('#rmp').value || 0, parte = n > 1 ? r2(g.valor / n) : null;
+    $('#rmres').innerHTML = `<div><small>Você pagou</small><b class="tnum">${money(g.valor, 0)}</b></div><div><small>Devolveram</small><b class="tnum pos">${money(dev, 0)}</b></div><div><small>${parte != null ? `Sua parte (${money(parte, 0)})` : 'Saiu de você'}</small><b class="tnum">${parte != null && g.valor - dev > parte + .01 ? `falta ${money(g.valor - dev - parte, 0)}` : money(g.valor - dev, 0)}</b></div>`; };
+  $('#mf').addEventListener('input', calc); $('#mf').addEventListener('change', calc); calc();
+  $('#mf').onsubmit = async e => { e.preventDefault(); if (!guard()) return closeModal(); const ids = new Set([...$('#mf').querySelectorAll('[data-rp]:checked')].map(x => x.dataset.rp)), pix = cand.filter(t => ids.has(t.id)), din = parseAmt($('#rmd').value || '') || 0, n = Math.max(0, Math.min(30, +$('#rmp').value || 0));
+    if (din < 0) { $('#fe').textContent = 'Valor em dinheiro inválido.'; return; } closeModal();
+    try { if (n !== pess) { const k = g.data.slice(0, 7); S.months[k] = S.months[k].map(x => x.id === g.id ? (n > 1 ? {...x, dividido:n} : (({dividido, ...r}) => r)(x)) : x); }
+      await ligarReembolsos(g, pix, din); if (n !== pess && !pix.length && din < .01) await writeMonth(g.data.slice(0, 7), S.months[g.data.slice(0, 7)]);
+      render(); const dev = devolvidoDe(g.id); toast(dev ? `Pronto: você pagou ${money(g.valor - dev)} de ${money(g.valor)}.` : 'Salvo.'); } catch (er) { toast('Não salvou: ' + dbMsg(er)); } }; }
+ACT.reembtx = el => { if (!guard()) return; const t = allTx().find(x => x.id === el.dataset.id); if (!t) return toast('Não achei esse gasto.'); closeModal(); setTimeout(() => reembModal(t), 0); };
+ACT.reembdesl = async el => { if (!guard()) return; const t = allTx().find(x => x.id === el.dataset.t), g = allTx().find(x => x.id === el.dataset.g); if (!t) return;
+  try { await desligarReembolso(t); render(); if (g) reembModal(allTx().find(x => x.id === g.id) || g); toast('Desligado.'); } catch (e) { toast('Não salvou: ' + dbMsg(e)); } };
 ACT.dividirtx = el => { if (!guard()) return; const t = allTx().find(x => x.id === el.dataset.id); if (!t) return; closeModal(); const dt = t.buyDate || t.data;
   dividirModal(null, {nome:baseDesc(t.desc).slice(0, 40), ini:dt, fim:dt, cat:t.cat, extra:[t.id]}); };
 /* dicas de fontes confiáveis, escolhidas pelo que os seus números mostram */
@@ -4429,7 +4472,7 @@ function vLista(tipo){
       ${mostrados.length ? mostrados.map((t, i) => { const c = catOf(tipo, t.cat), pago = jaPago(t), novoDia = !i || mostrados[i - 1].data !== t.data;
         const dia = novoDia ? `<div class="txdia">${new Date(+t.data.slice(0, 4), +t.data.slice(5, 7) - 1, +t.data.slice(8)).toLocaleDateString('pt-BR', {weekday:'long', day:'numeric', month:'long'}).replace(/^./, c => c.toUpperCase())}</div>` : '';
         return `${dia}<div class="tx"><span class="d">${fmtD(t.data)}${F.per === 'todos' ? `<br><small>${t.data.slice(0, 4)}</small>` : ''}</span>
-        <div class="ds"><b>${esc(dispDesc(t))}</b><small><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}${bancoTag(t)}${t.cardId && norm(cardOf(t.cardId)?.nome) !== norm(bancoDe(t)) ? `<span class="tag tbanco">${esc(cardOf(t.cardId)?.nome || 'cartão')}</span>` : ''}${t.g && !t.inst ? '<span class="tag">mensal</span>' : ''}${pago ? '' : `<span class="tag warn">${rec ? 'a receber' : 'a pagar'}</span>`}</small></div>
+        <div class="ds"><b>${esc(dispDesc(t))}</b><small><i class="dot" style="background:${c.cor}"></i>${esc(c.nome)}${bancoTag(t)}${t.cardId && norm(cardOf(t.cardId)?.nome) !== norm(bancoDe(t)) ? `<span class="tag tbanco">${esc(cardOf(t.cardId)?.nome || 'cartão')}</span>` : ''}${t.g && !t.inst ? '<span class="tag">mensal</span>' : ''}${!rec && t.valor > 0 && devolvidoDe(t.id, d) ? `<span class="tag" style="color:var(--pos)" title="Os amigos devolveram ${money(devolvidoDe(t.id, d))}">você pagou ${money(t.valor - devolvidoDe(t.id, d), 0)}</span>` : ''}${!rec && t.reembDe ? '<span class="tag" style="color:var(--pos)">devolvido</span>' : ''}${pago ? '' : `<span class="tag warn">${rec ? 'a receber' : 'a pagar'}</span>`}</small></div>
         <span class="v ${cor}">${rec ? '' : '− '}${money(t.valor)}</span>
         <span class="acts"><button data-act="edtx" data-id="${esc(t.id)}" aria-label="Editar">${I('edit')}</button><button data-act="deltx" data-id="${esc(t.id)}" aria-label="Excluir">${I('trash')}</button></span></div>`; }).join('')
         : `<div class="empty">Nenhum lançamento encontrado.<br><button class="btn sm ghost" data-act="add">${I('plus')} ${rec ? 'Nova receita' : 'Nova despesa'}</button></div>`}</article>
