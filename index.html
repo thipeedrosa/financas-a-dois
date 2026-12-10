@@ -2524,9 +2524,12 @@ const pagamentoDaFatura = (venc, d = D(), c = null) => { const sg = sigTx(d), fp
   const bc = c ? bancoCanon(c.banco) : '', key = venc + '|' + bc;
   if (key in PAGC.m) return PAGC.m[key]; const ini = addMonthsISO(venc, -1), fim = iso(new Date(+venc.slice(0, 4), +venc.slice(5, 7) - 1, +venc.slice(8) + 10));
   return PAGC.m[key] = PAGC.pags.some(p => p.data >= ini && p.data <= fim && (!bc || !p.bk || p.bk === bc)); };
+/* pagamento da fatura guardado (Open Finance ou botão "Já paguei"): de um mês antes do vencimento até 10 dias depois */
+const fatPagaMarcada = (venc, d, c) => { const l = d.perfil?.fatPagas?.[bancoCanon(c?.banco) || '?'] || []; if (!l.length) return false;
+  const ini = addMonthsISO(venc, -1), fim = iso(new Date(+venc.slice(0, 4), +venc.slice(5, 7) - 1, +venc.slice(8) + 10)); return l.some(x => x >= ini && x <= fim); };
 function fatura(c, k, d = D()){ const it = (d.months?.[k] || []).filter(t => t.cardId === c.id); const venc = it[0]?.data || addMonthsISO(`${k}-01`, 0, c.vence);
   const ev = it.length > 0 && it.some(t => t.paid == null) && pagamentoDaFatura(venc, d, c);
-  const fecha = addMonthsISO(venc, c.vence > c.fecha ? 0 : -1, c.fecha), paga = it.length > 0 && it.every(t => t.paid === true || (t.paid == null && (ev || (t.origem === 'extrato' && t.data < TODAY))));
+  const fecha = addMonthsISO(venc, c.vence > c.fecha ? 0 : -1, c.fecha), paga = it.length > 0 && (fatPagaMarcada(venc, d, c) || it.every(t => t.paid === true || (t.paid == null && (ev || (t.origem === 'extrato' && t.data < TODAY)))));
   const casa = (d.gastos || []).filter(g => g.cardId === c.id && g.pagoPor === d.uid && (g.venc || '').slice(0, 7) === k);   // compras da casa feitas neste cartão
   const total = r2(sum(it, t => t.valor) + sum(casa, g => g.valor)), res =it.some(t => t.origem === 'extrato') ? infoBanco(c, d)?.faturas?.[k] : null;
   // a pagar = o que o banco cobra (já desconta pagamento antecipado e soma saldo anterior não pago); total = o que foi gasto nesta fatura
