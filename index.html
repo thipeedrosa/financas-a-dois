@@ -2122,6 +2122,14 @@ function defaultOptions(r){
   if (r.valor > 0) return [{rotulo:'Salário', tipo:'receita', destino:'pessoal', cat:'salario'}, {rotulo:'Outra entrada', tipo:'receita', destino:'pessoal', cat:'outros-r'}, {rotulo:'Resgate de investimento', tipo:'investimento', destino:'pessoal', cat:'outros-i'}];
   return [{rotulo:'Gasto meu', tipo:'despesa', destino:'pessoal', cat:'outros-d'}, {rotulo:'Gasto da casa', tipo:'despesa', destino:'casa', cat:'outros-c'}, {rotulo:'Investimento', tipo:'investimento', destino:'pessoal', cat:'outros-i'}];
 }
+/* pagamento de fatura não vira gasto (as compras do cartão já contam), mas o app guarda o dia e o banco: assim sabe que a fatura foi paga */
+async function guardarFatPagas(rows, banco0){
+  const pf = rows.filter(r => r.tipo === 'ignorar' && (r.pagFat || r.pagFatura) && /^\d{4}-\d\d-\d\d$/.test(r.data || ''));
+  if (!pf.length || !S.perfil) return; const fp = S.perfil.fatPagas || {};
+  const novos = pf.map(r => [bancoCanon(banco0 || r.banco || bancoNoTexto(norm(r.desc)) || '') || '?', r.data]).filter(([b, dt]) => !(fp[b] || []).includes(dt));
+  if (novos.length) await marcarFatPagas(novos); }
+async function marcarFatPagas(lista){
+  try { await mudaPerfil(p => { p.fatPagas ||= {}; lista.forEach(([b, dt]) => { const l = p.fatPagas[b] ||= []; if (!l.includes(dt)) l.push(dt); p.fatPagas[b] = l.sort().slice(-24); }); }); } catch (e) {} }
 async function classify(){
   const imp = S.imp, d = D(), {rows, dup, patch, ligarCasa} = normRows(imp);
   imp.dup = dup;
@@ -2136,6 +2144,7 @@ async function classify(){
     S.imp = null; S.chat.push({role:'bot', text:`Os ${dup} lançamentos desses arquivos já estavam no painel${rows.length ? ` (e ${rows.length} pagamento(s) de fatura ou transferência(s) entre suas contas, que não contam como gasto)` : ''}. Nada novo para salvar.${extra}`}); S.scrollChat = true; return render(); };
   if (!rows.length) return nadaNovo();
   rows.forEach(r => Object.assign(r, localGuess(r, d)));
+  await guardarFatPagas(rows, imp.files?.[0]?.banco);
   if (dup && rows.every(r => r.tipo === 'ignorar')) return nadaNovo();
   rows.forEach(r => r.hint && applyHint(r));
   if (S.sample && !rows.every(r => r.hint)) {
@@ -2509,7 +2518,9 @@ function dueDateFor(c, buy){ const [y, m, d] = buy.split('-').map(Number); retur
 /* fatura paga: todas as compras marcadas como pagas, ou há um "Pagamento de fatura" no extrato da conta entre um mês antes do vencimento e 10 dias depois */
 let PAGC = {sg:null, m:{}};
 // c (opcional): o cartão. Um pagamento que cita outro banco ("Pagamento fatura Itaú") não paga a fatura do Nubank
-const pagamentoDaFatura = (venc, d = D(), c = null) => { const sg = sigTx(d); if (PAGC.sg !== sg || PAGC.ref !== d.months) PAGC = {sg, ref:d.months, m:{}, pags:allTx(d).filter(t => !t.cardId && !t.viaCartao && t.tipo !== 'receita' && (t.cat === 'fatura' || ehPagCartaoTexto(norm(t.desc)))).map(t => ({data:t.data, bk:bancoNoTexto(norm(t.desc))}))};
+const pagamentoDaFatura = (venc, d = D(), c = null) => { const sg = sigTx(d), fp = d.perfil?.fatPagas; if (PAGC.sg !== sg || PAGC.ref !== d.months || PAGC.fp !== fp) PAGC = {sg, ref:d.months, fp, m:{}, pags:allTx(d).filter(t => !t.cardId && !t.viaCartao && t.tipo !== 'receita' && (t.cat === 'fatura' || ehPagCartaoTexto(norm(t.desc)))).map(t => ({data:t.data, bk:bancoNoTexto(norm(t.desc))}))
+    // pagamentos guardados na importação (a linha não vira gasto) ou marcados com "Já paguei"
+    .concat(Object.entries(fp || {}).flatMap(([b, l]) => (l || []).map(x => ({data:x, bk:b === '?' ? '' : b}))))};
   const bc = c ? bancoCanon(c.banco) : '', key = venc + '|' + bc;
   if (key in PAGC.m) return PAGC.m[key]; const ini = addMonthsISO(venc, -1), fim = iso(new Date(+venc.slice(0, 4), +venc.slice(5, 7) - 1, +venc.slice(8) + 10));
   return PAGC.m[key] = PAGC.pags.some(p => p.data >= ini && p.data <= fim && (!bc || !p.bk || p.bk === bc)); };
@@ -3962,9 +3973,10 @@ function saldoGeralHTML(d){
       <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="btn sm" data-act="saldoinline">Salvar saldos</button></div></form>`;
   const cs = cartoes(d).map(c => ({c, f:faturaAtualDe(c, d), l:limiteDe(c, d), u:usado(c, d)}));
   const dir = cs.length ? `<div class="ch"><div><h2>Meus cartões</h2><small>próxima fatura a pagar</small></div><span class="grow"></span><button class="btn sm ghost" data-act="go" data-v="cartoes">Ver cartões</button></div>
-      <div class="big b2" style="margin:4px 0 2px">${big(sum(cs, x => x.f.valor))}</div>      <div class="rows" style="margin-top:10px">${cs.map(x => `<div class="row" style="cursor:pointer" data-act="cardver" data-id="${esc(x.c.id)}"><span class="nm"><i class="dot" style="background:${bancoCor(bancoCanon(x.c.banco))}"></i> ${esc(x.c.nome)}<small>${x.f.venc === TODAY ? '<b class="neg">vence hoje</b>' : 'vence ' + fmtD(x.f.venc)}${x.l ? ` · livre ${money(r2(x.l - x.u), 0)}` : ''}</small></span><span class="val">${money(x.f.valor)}</span></div>`).join('')}</div>` : '';
+      <div class="big b2" style="margin:4px 0 2px">${big(sum(cs, x => x.f.valor))}</div>      <div class="rows" style="margin-top:10px">${cs.map(x => `<div class="row" style="cursor:pointer" data-act="cardver" data-id="${esc(x.c.id)}"><span class="nm"><i class="dot" style="background:${bancoCor(bancoCanon(x.c.banco))}"></i> ${esc(x.c.nome)}<small>${x.f.venc === TODAY ? '<b class="neg">vence hoje</b>' : 'vence ' + fmtD(x.f.venc)}${x.l ? ` · livre ${money(r2(x.l - x.u), 0)}` : ''}</small></span><span class="val">${money(x.f.valor)}${x.f.fechada ? `<br><button class="btn sm ghost" style="margin-top:4px" data-act="fatpaga" data-b="${esc(bancoCanon(x.c.banco) || '?')}">Já paguei</button>` : ''}</span></div>`).join('')}</div>` : '';
   return `<div class="grid" style="margin-bottom:16px"><article class="card ${dir ? 'c6' : 'c12'}">${esq}</article>${dir ? `<article class="card c6">${dir}</article>` : ''}</div>`; }
 ACT.cardver = el => { S.cardSel = el.dataset.id; go('cartoes'); };
+ACT.fatpaga = async (el, ev) => { ev?.stopPropagation?.(); if (!guard()) return; await marcarFatPagas([[el.dataset.b || '?', TODAY]]); toast('Fatura marcada como paga.'); render(); };
 ACT.saldoinline = async (el, ev) => { ev?.preventDefault?.(); if (!guard()) return; const novos = {};
   document.querySelectorAll('#sgForm [data-sg]').forEach(i => { const v = i.value.trim(); if (!v) return; const n = parseAmt(v); if (!isNaN(n)) novos[i.dataset.sg] = {valor:r2(n), data:TODAY, fonte:'manual'}; });
   if (!Object.keys(novos).length) { toast('Digite o saldo de pelo menos uma conta.'); return; }
