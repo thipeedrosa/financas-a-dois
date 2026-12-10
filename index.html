@@ -2009,7 +2009,8 @@ function creditoCasa(r, d){ const n = norm(r.desc), v = Math.abs(r.valor), quem 
   const cand = (d.gastos || []).filter(g => g.pagoPor === d.uid && (g.cardId || g.viaCartao) && g.valor > 0 && diasEntre(g.data, r.data) <= 60);
   return (quem && cand.find(g => norm(g.desc).startsWith(quem.slice(0, 14)))) || cand.find(g => Math.abs(g.valor - v) < .01) || null; }
 function localGuess(r, d){
-  const n = norm(r.desc), rule = d.perfil?.regras?.[ruleKey(r.desc)];
+  // regra pode valer só para um valor (ex.: Pix de R$ 40 para o barbeiro; outros valores para a mesma pessoa seguem o normal)
+  const n = norm(r.desc), rule0 = d.perfil?.regras?.[ruleKey(r.desc)], rule = rule0 && (!rule0.valor || Math.abs(Math.abs(+r.valor) - rule0.valor) < .01) ? rule0 : null;
   if (r.origem !== 'cartao' && (r.minha || ehMinhaTransf(r.desc, d))) return {tipo:'ignorar', destino:'pessoal', cat:'', conf:.95, minhaTransf:true};   // Pix/TED com o próprio nome = entre minhas contas (o Open Finance também avisa)
   const ac = r.origem !== 'cartao' ? acertoDoPix(r, d) : null; if (ac) return ac;   // Pix para/de quem mora comigo no valor do acerto da casa
   // conta de passagem (ex.: caixa do poker): o que entra e sai dos amigos não é renda nem gasto; fica na categoria Poker só o resultado (entrou abate, saiu soma)
