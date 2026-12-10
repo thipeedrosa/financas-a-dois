@@ -3815,7 +3815,8 @@ function margem(d){ return memo(d, 'margem', () => {
   const cards = cartoes(d).map(c => { const inf = infoCartao(c, d), kk = inf?.proxMes && inf.proxMes > k ? inf.proxMes : shiftYM(k, 1), fm = futuras(c, d, 6).find(m => m.k === kk), per = periodoFatura(c, kk);
     // compras que já estão salvas nessa fatura (Open Finance traz a fatura aberta todo dia) + parcelas que ainda vão cair nela
     const real = sum(doCartao(c, d).filter(t => t.data.startsWith(kk)), t => t.valor), prev = sum((fm?.itens || []).filter(x => x.prev), x => x.valor);
-    return {c, k:kk, atual:r2(Math.max(fm?.total || 0, real + prev)), fecha:per.fim, venc:per.venc}; }).filter(x => x.atual > 0 || cartoes(d).length === 1);
+    // com previsão do Open Finance o total da fatura já vem conferido com o banco: vale ele
+    return {c, k:kk, atual:r2(prevValida(c) && fm ? fm.total : Math.max(fm?.total || 0, real + prev)), fecha:per.fim, venc:per.venc}; }).filter(x => x.atual > 0 || cartoes(d).length === 1);
   const rendaProx = base || renda, fora = fixasDoMes(d), fatProx = r2(sum(cards, x => x.atual)), tetoCartao = r2(rendaProx * (1 - meta) - fora), cabeCartao = r2(tetoCartao - fatProx);
   const fecha = cards.map(x => x.fecha).filter(f => f >= TODAY).sort()[0] || null, diasFecha = fecha ? Math.max(1, Math.round((parseISO(fecha) - parseISO(TODAY)) / 864e5)) : null;
   return {k, renda, meta, teto, saidas:T.saidas, aindaSai, cabe, porDia:r2(Math.max(0, cabe) / diasFim), diasFim, sobraPrev, taxa:renda ? sobraPrev / renda : 0, rendaEstimada:!(M.receitas > 0),
