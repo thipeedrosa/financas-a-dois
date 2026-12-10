@@ -4636,7 +4636,9 @@ async function pgCartao(acc, banco){
   return cardOf(id); }
 // de quando buscar: um pouco antes da última atualização (os bancos às vezes lançam com atraso); na 1ª vez, depois do último extrato desse banco
 function pgDesde(acc, banco, card){
-  const ate = pgCfg()?.contas?.[acc.id]?.ate; if (ate) return somaDias(ate, -10);
+  // cartão: a compra fica "pendente" até a fatura fechar e só então vira definitiva, mantendo a data da compra.
+  // Por isso volta sempre ao começo da última fatura fechada (o código de cada lançamento evita repetir)
+  const ate = pgCfg()?.contas?.[acc.id]?.ate; if (ate) { const a = somaDias(ate, -10); if (!card) return a; const f = somaDias(ultimoFechamento(card), -40); return f < a ? f : a; }
   const meus = allTx().filter(t => card ? t.cardId === card.id : (!t.cardId && !t.viaCartao && bancoDe(t) === banco)).map(t => t.buyDate || t.data).filter(x => x <= TODAY).sort();
   return meus.length ? somaDias(meus[meus.length - 1], 1) : somaDias(TODAY, -90); }
 /* ---------- dinheiro emprestado: por pessoa, quanto saiu, quanto voltou e quanto falta ---------- */
