@@ -3252,10 +3252,11 @@ const ultimoFechamento = (c, hoje = TODAY) => { const f = Math.min(28, +c.fecha 
 function previsaoDoCartao(c, pend, creditData, hoje = TODAY){
   const uf = ultimoFechamento(c, hoje), chave = t => norm(String(t.description || '')).replace(/\d+\s*\/\s*\d+\s*$/, '').trim() + '|' + String(t.creditCardMetadata?.purchaseDate || '').slice(0, 10) + '|' + t.amount;
   const paradas = new Set(pend.filter(t => String(t.date).slice(0, 10) < uf).map(chave)), meses = {};
-  pend.filter(t => String(t.date).slice(0, 10) >= uf && !paradas.has(chave(t)) && isFinite(+t.amount)).forEach(t => { const cm = t.creditCardMetadata || {}, k = faturaDaData(c, String(t.date).slice(0, 10));
+  pend.filter(t => String(t.date).slice(0, 10) >= uf && !paradas.has(chave(t)) && isFinite(+t.amount) && !(+t.amount < 0 && ehPagamentoNoCartao(t.category, t.description))).forEach(t => { const cm = t.creditCardMetadata || {}, k = faturaDaData(c, String(t.date).slice(0, 10));
     const desc = String(t.description || 'Compra').replace(/\s*\|\s*/g, ' - ').replace(/\s*\d{1,2}\s*\/\s*\d{1,2}$/, '').trim();
     (meses[k] ||= []).push({d:desc, v:r2(+t.amount), ...(+cm.totalInstallments > 1 ? {i:+cm.installmentNumber || 0, n:+cm.totalInstallments} : {})}); });
-  const usado = +creditData?.disaggregatedCreditLimits?.find(x => x.creditLineLimitType === 'LIMITE_CREDITO_TOTAL')?.usedAmount || null;
+  const usado = +creditData?.disaggregatedCreditLimits?.find(x => x.creditLineLimitType === 'LIMITE_CREDITO_TOTAL')?.usedAmount
+    || (+creditData?.creditLimit > 0 && creditData?.availableCreditLimit != null ? r2(+creditData.creditLimit - +creditData.availableCreditLimit) : null) || null;
   return {em:hoje, aberta:faturaDaData(c, hoje), meses, ...(usado ? {usado:r2(usado)} : {}), ...(+creditData?.creditLimit ? {limite:+creditData.creditLimit} : {})}; }
 const prevValida = c => c.pgPrev && (parseISO(TODAY) - parseISO(c.pgPrev.em)) / 864e5 <= 15 ? c.pgPrev : null;
 function futuras0(c, d, n){
@@ -3274,7 +3275,7 @@ function futuras0(c, d, n){
   const alvoAberta = usaAg ? +ag0.atual : null, totAberta = alvoAberta ?? r2(somaPv(pv?.aberta) + lancadasAberta);
   // o total usado do limite vem do banco (Open Finance) todo dia: próximas = usado − fatura aberta
   const alvoDepois = pv?.usado ? r2(pv.usado - totAberta) : usaAg ? +ag0.proximas : null;
-  const fator = alvoDepois != null && somaDepois > 0 ? alvoDepois / somaDepois : 1;
+  const fator = alvoDepois != null && alvoDepois >= 0 && somaDepois > 0 ? alvoDepois / somaDepois : 1;
   return Array.from({length:n}, (_, i) => { const k = shiftYM(start, i), itens = [];
     its.filter(t => t.data.startsWith(k) && t.origem !== 'extrato').forEach(t => itens.push({desc:dispDesc(t), valor:t.valor, ultima:t.inst ? t.inst.i === t.inst.n : false}));
     if (pv && k >= pv.aberta) {
@@ -4487,8 +4488,8 @@ async function pgCartao(acc, banco){
   const dia = s => s && /^\d{4}-\d{2}-\d{2}/.test(s) ? +String(s).slice(8, 10) : null;
   await mudaPerfil(p => { p.cartoes ||= []; let pc = id && p.cartoes.find(x => x.id === id);
     if (!pc) { pc = {id:rid(), nome:acc.marketingName || acc.name || `Cartão ${banco}`, banco, final:last4, limite:0, semLimite:false, fecha:dia(cd.balanceCloseDate) || 3, vence:dia(cd.balanceDueDate) || 10, cor:'grafite', doOpenFinance:true}; p.cartoes.push(pc); }
-    if (+cd.creditLimit > 0) { pc.limite = r2(+cd.creditLimit);   // o que o banco mostra agora: fatura atual + o resto do limite usado
-      if (cd.availableCreditLimit != null) { const usado = r2(+cd.creditLimit - +cd.availableCreditLimit), atual = r2(Math.max(0, +acc.balance || 0)); pc.bancoAgora = {atual, proximas:r2(Math.max(0, usado - atual)), em:TODAY, fonte:'openfinance'}; } }
+    // limite do banco. A "fatura atual" NÃO vem do balance (no Nubank ele é o total usado, não a fatura aberta): sai da previsão (pendentes)
+    if (+cd.creditLimit > 0) pc.limite = r2(+cd.creditLimit);
     id = pc.id; });
   return cardOf(id); }
 // de quando buscar: um pouco antes da última atualização (os bancos às vezes lançam com atraso); na 1ª vez, depois do último extrato desse banco
@@ -4624,7 +4625,10 @@ async function pgSincronizar(manual, continuar){
         const f = pgArquivo(acc, await pgTransacoes(acc.id, pgDesde(acc, banco, card), cfg), banco, card);
         // cartão: as parcelas futuras e as compras da fatura aberta (pendentes na Pluggy) viram a previsão das próximas faturas
         if (card) { try { const pend = (await pgTransacoes(acc.id, shiftYM(ultimoFechamento(card).slice(0, 7), -3) + '-01', cfg)).filter(t => t?.status === 'PENDING'); const pv = previsaoDoCartao(card, pend, acc.creditData);
-          await mudaPerfil(p => { const cc = (p.cartoes || []).find(x => x.id === card.id); if (cc) { cc.pgPrev = pv; if (pv.limite && !cc.limite) cc.limite = pv.limite; } }); } catch (e) {} }
+          await mudaPerfil(p => { const cc = (p.cartoes || []).find(x => x.id === card.id); if (!cc) return; cc.pgPrev = pv; if (pv.limite && !cc.limite) cc.limite = pv.limite;
+            // o que a pessoa copiou do app do banco (mesma fatura aberta, até 3 dias) continua valendo; senão: aberta = compras pendentes dela, próximas = usado − aberta
+            const ag = cc.bancoAgora, meu = ag && ag.fonte !== 'openfinance' && ag.em && faturaDaData(cc, ag.em) === pv.aberta && (parseISO(TODAY) - parseISO(ag.em)) / 864e5 <= 3;
+            if (!meu && pv.usado) { const at = r2(sum(pv.meses[pv.aberta] || [], x => x.v)); cc.bancoAgora = {atual:at, proximas:r2(Math.max(0, pv.usado - at)), em:TODAY, fonte:'openfinance'}; } }); } catch (e) {} }
         let r = 'ok'; if (f.rows.length) { const nChat = S.chat.length; r = await pgImportar(f, card, acc.id); if (r !== 'revisar') S.chat.splice(nChat); }
         if (r === 'revisar') { pendente = banco; break; }
         await mudaPerfil(p => { p.pluggy ||= {}; (p.pluggy.contas ||= {})[acc.id] = {ate:TODAY, banco, cardId:card?.id || null, tipo:acc.type, nome:acc.marketingName || acc.name || '', saldo:+acc.balance || 0}; });
