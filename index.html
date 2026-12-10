@@ -3252,7 +3252,7 @@ const ultimoFechamento = (c, hoje = TODAY) => { const f = Math.min(28, +c.fecha 
 function previsaoDoCartao(c, pend, creditData, hoje = TODAY){
   const uf = ultimoFechamento(c, hoje), chave = t => norm(String(t.description || '')).replace(/\d+\s*\/\s*\d+\s*$/, '').trim() + '|' + String(t.creditCardMetadata?.purchaseDate || '').slice(0, 10) + '|' + t.amount;
   const paradas = new Set(pend.filter(t => String(t.date).slice(0, 10) < uf).map(chave)), meses = {};
-  pend.filter(t => String(t.date).slice(0, 10) >= uf && !paradas.has(chave(t)) && isFinite(+t.amount) && !(+t.amount < 0 && ehPagamentoNoCartao(t.category, t.description))).forEach(t => { const cm = t.creditCardMetadata || {}, k = faturaDaData(c, String(t.date).slice(0, 10));
+  pend.filter(t => String(t.date).slice(0, 10) >= uf && !paradas.has(chave(t)) && isFinite(+t.amount)).forEach(   /* pagamento adiantado (ex.: "PAGAMENTO COM SALDO") fica: abate a fatura aberta, como no banco */t => { const cm = t.creditCardMetadata || {}, k = faturaDaData(c, String(t.date).slice(0, 10));
     const desc = String(t.description || 'Compra').replace(/\s*\|\s*/g, ' - ').replace(/\s*\d{1,2}\s*\/\s*\d{1,2}$/, '').trim();
     (meses[k] ||= []).push({d:desc, v:r2(+t.amount), ...(+cm.totalInstallments > 1 ? {i:+cm.installmentNumber || 0, n:+cm.totalInstallments} : {})}); });
   const usado = +creditData?.disaggregatedCreditLimits?.find(x => x.creditLineLimitType === 'LIMITE_CREDITO_TOTAL')?.usedAmount
