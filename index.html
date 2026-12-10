@@ -3876,7 +3876,7 @@ function mesResumoHTML(d){
   return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>${nm}${atual ? ' até agora' : ''}</h2><small>compras no cartão contam no mês em que a fatura vence</small></div></div>
     <div class="tres"><div><small>Entrou</small><b class="tnum pos">${money(T.entradas, 0)}</b></div><div><small>Saiu</small><b class="tnum">${money(T.saidas, 0)}</b></div><div><small>${sobra >= 0 ? 'Sobrou' : 'Faltou'}</small><b class="tnum ${sobra >= 0 ? 'pos' : 'neg'}">${money(Math.abs(sobra), 0)}</b></div></div>
     ${pos.length ? `<div class="ch" style="margin-top:12px"><h2 style="font-size:14px">Para onde foi o dinheiro</h2><span class="grow"></span><small>toque numa categoria para ver os gastos</small></div>
-    <div>${ver.map(row).join('')}</div>${pos.length > 6 ? `<button class="btn sm ghost" data-act="vertodascats" style="margin-top:4px">${S.verTodasCats ? 'Mostrar menos' : `Ver as outras ${pos.length - 6} categorias`}</button>` : ''}` : '<p class="note" style="margin-top:8px">Nenhum gasto neste mês ainda.</p>'}
+    <div>${ver.map(row).join('')}</div>${pos.length > 6 ? `<button class="btn sm ghost" data-act="vertodascats" style="margin-top:4px">${S.verTodasCats ? 'Mostrar menos' : pos.length - 6 === 1 ? 'Ver mais 1 categoria' : `Ver as outras ${pos.length - 6} categorias`}</button>` : ''}` : '<p class="note" style="margin-top:8px">Nenhum gasto neste mês ainda.</p>'}
     ${ganhos.map(c => `<p class="note" style="margin-top:8px">${I(c.ic)} ${esc(c.nome)}: você <b class="pos">ganhou ${money(-c.v)}</b> no mês (já descontado do que saiu).</p>`).join('')}</article></div>`; }
 ACT.vercat = el => { (S.listF ||= {}).despesa = {q:'', cat:el.dataset.c, per:'mes'}; S.lanTipo = 'despesa'; if (el.dataset.k) S.mes = el.dataset.k; go('lancamentos'); };
 ACT.vertodascats = () => { S.verTodasCats = !S.verTodasCats; render(); };
@@ -4371,7 +4371,8 @@ ACT.bkfil = el => { const F = S.listF?.[el.dataset.t]; if (!F) return; F.banco =
 const ehRecebido = desc => { const n = norm(desc); return RE_RECEBIDO.test(n) && !RE_ENVIADO.test(n); };
 const ehEnviado = desc => { const n = norm(desc); return RE_ENVIADO.test(n) && !RE_RECEBIDO.test(n); };
 function sinalPelaDescricao(desc, v){ if (ehRecebido(desc)) return Math.abs(v); if (ehEnviado(desc)) return -Math.abs(v); return v; }
-const suspeitosPix = d => allTx(d).filter(t => t.tipo === 'despesa' && !t.cardId && ehRecebido(t.desc) && !ehMinhaTransf(t.desc, d));
+// valor negativo já abate o gasto (ex.: Pix do poker que entrou na conta de passagem): não é erro
+const suspeitosPix = d => allTx(d).filter(t => t.tipo === 'despesa' && !t.cardId && t.valor > 0 && !ehPassagem(t.banco || bancoDe(t), d) && ehRecebido(t.desc) && !ehMinhaTransf(t.desc, d));
 async function corrigirPix(){
   if (!guard()) return; const lista = suspeitosPix(D()); if (!lista.length) return;
   const ids = new Set(lista.map(t => t.id)), meses = new Set(lista.map(t => t.data.slice(0, 7)));
