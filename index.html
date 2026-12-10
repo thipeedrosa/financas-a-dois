@@ -1119,6 +1119,9 @@ button.catrow:hover{background:var(--track)}
   .filters select{flex:1 1 28%;min-width:0;max-width:none}
 }
 .txdia{display:none;font-size:12.5px;font-weight:600;color:var(--muted);padding:12px 2px 2px;border-bottom:1px solid var(--line-2)}
+/* lista agrupada por dia também no computador (o dia já está no cabeçalho, então a coluna de data some) */
+.agrup .txdia{display:flex;justify-content:space-between;gap:8px;padding:14px 4px 6px}
+.agrup .tx .d{display:none}
 .maisgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .maisgrid button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 6px;border:1px solid var(--line);border-radius:16px;background:var(--surface-2);font-size:13px;position:relative}
 .maisgrid .ic{width:24px;height:24px;color:var(--me)}
