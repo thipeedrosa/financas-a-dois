@@ -3923,6 +3923,12 @@ function margemHTML(d){ const m = margem(d); if (!m.renda) return ''; const temF
     </div>${(() => { const px = pixMensal(d); return px ? `<div class="rows" style="margin-top:10px;border-top:1px dashed var(--line);padding-top:4px"><div class="row"><span class="nm" style="white-space:normal">${I('flow')} Pix e débito do dia a dia<small>quanto costuma sair por mês (mediana de ${px.n} meses; variou de ${money(px.min, 0)} a ${money(px.max, 0)}) · só para referência, não entra nas contas acima</small></span><span class="val" style="white-space:nowrap">≈ ${money(px.mediana, 0)}/mês</span></div></div>` : ''; })()}
     <p class="note" style="margin-top:8px">As contas usam só o que é certo: o que já entrou, o que já saiu, a fatura e as contas fixas. A fatura conta no mês em que vence, então o que você compra no cartão agora pesa em ${mp}.</p></article></div>`; }
 /* Resumo: o mês em linguagem simples (entrou, saiu, sobrou) e para onde foi o dinheiro. Cada categoria abre os lançamentos dela */
+/* o que passou pela conta no mês (como no extrato do banco): a fatura paga inteira, Pix/débito, e o que entrou, incluindo Pix que os amigos devolveram.
+   Aplicações, resgates e empréstimos ficam fora (não são gasto nem renda) */
+function contaMes(k, d){ return memo(d, 'cx' + k, () => { const tx = allTx(d), no = t => !t.semCaixa && !t.cardId && !t.viaCartao && dCx(t).slice(0, 7) === k;
+  const entrou = r2(sum(tx.filter(t => no(t) && t.tipo === 'receita'), t => t.valor)), voltou = r2(-sum(tx.filter(t => no(t) && t.tipo === 'despesa' && t.valor < 0), t => t.valor));
+  const pix = r2(sum(tx.filter(t => no(t) && t.tipo === 'despesa' && t.valor > 0 && !ehPagFatura(t)), t => t.valor)), fat = r2(sum(cartoes(d), c => { const F = fatura(c, k, d); return F.total > 0 ? F.aPagar : 0; }));
+  return {entrou, voltou, pix, fat, saiu:r2(pix + fat)}; }); }
 function mesResumoHTML(d){
   const k = S.mes, T = totaisMes(k, d), M = T.M, atual = k === TODAY.slice(0, 7), nm = MESES[+k.slice(5) - 1], cats = {};
   M.tx.filter(t => t.tipo === 'despesa').forEach(t => cats[t.cat] = (cats[t.cat] || 0) + t.valor);
@@ -3935,6 +3941,7 @@ function mesResumoHTML(d){
   const pos = lin.filter(c => c.v >= .01).sort((a, b) => b.v - a.v), ganhos = lin.filter(c => c.v <= -.01);
   if (!T.entradas && !pos.length) return '';
   // porcentagem sobre o que foi gasto (sem descontar o que voltou): assim as categorias somam 100%
+  const X = contaMes(k, d), duas = X.fat >= 1 && Math.abs(X.saiu - T.saidas) >= 50;
   const sobra = r2(T.entradas - T.saidas), mx = pos[0]?.v || 1, ver = S.verTodasCats ? pos : pos.slice(0, 6), bruto = r2(sum(pos, c => c.v)), voltou = r2(-sum(ganhos, c => c.v));
   const nota = c => c.id === 'outros-d' ? ' · sem categoria: toque para organizar' : c.m >= 1 ? (c.v > c.m * 1.15 ? ` · <span class="neg">acima da média (${money(c.m, 0)})</span>` : ` · média ${money(c.m, 0)}/mês`) : '';
   // orçamento (como no Meu Dinheiro): com limite, a barra mostra quanto do orçamento já foi; verde até 70%, amarelo até 100%, vermelho passou
@@ -3943,8 +3950,12 @@ function mesResumoHTML(d){
   const row = c => { const p = bruto ? Math.round(c.v / bruto * 100) : 0, L = c.id ? +lim[c.id] || 0 : 0, po = L ? c.v / L : 0;
     const inner = `<span class="ci" style="background:${c.cor}22;color:${c.cor}">${I(c.ic)}</span><div><span>${esc(c.nome)} <small class="sub">${L ? orcNota(c, L) : `· ${p}%${nota(c)}`}</small></span><div class="bar"><i style="width:${L ? Math.max(2, Math.min(100, po * 100)) : Math.max(2, c.v / mx * 100)}%;background:${L ? corOrc(po) : c.cor}"></i></div></div><b class="tnum">${money(c.v)}</b>`;
     return c.id ? `<button class="catrow" data-act="vercat" data-c="${esc(c.id)}" data-k="${k}" title="Ver os lançamentos de ${esc(c.nome)}">${inner}</button>` : `<div class="catrow">${inner}</div>`; };
-  return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>${nm}${atual ? ' até agora' : ''}</h2><small>o cartão conta no mês em que a fatura vence</small></div></div>
-    <div class="tres"><div><small>Entrou</small><b class="tnum pos">${money(T.entradas, 0)}</b></div><div><small>Saiu</small><b class="tnum">${money(T.saidas, 0)}</b>${voltou >= 1 ? `<small class="sub">gastou ${money(bruto, 0)}, voltou ${money(voltou, 0)}</small>` : ''}</div><div><small>${sobra >= 0 ? 'Sobrou' : 'Faltou'}</small><b class="tnum ${sobra >= 0 ? 'pos' : 'neg'}">${money(Math.abs(sobra), 0)}</b></div></div>
+  return `<div class="grid" style="margin-bottom:16px"><article class="card c12"><div class="ch"><div><h2>${nm}${atual ? ' até agora' : ''}</h2>${duas ? '' : '<small>o cartão conta no mês em que a fatura vence</small>'}</div></div>
+    <div class="tres"><div><small>Entrou</small><b class="tnum pos">${money(T.entradas, 0)}</b></div><div><small>Saiu</small><b class="tnum">${money(T.saidas, 0)}</b>${voltou >= 1 && !duas ? `<small class="sub">gastou ${money(bruto, 0)}, voltou ${money(voltou, 0)}</small>` : ''}</div><div><small>${sobra >= 0 ? 'Sobrou' : 'Faltou'}</small><b class="tnum ${sobra >= 0 ? 'pos' : 'neg'}">${money(Math.abs(sobra), 0)}</b></div></div>
+    ${(() => { if (!duas) return '';
+      // duas visões: o gasto que é seu (sem a parte dos amigos) e o que saiu da conta (a fatura inteira)
+      return `<div class="rows" style="margin-top:10px"><div class="row"><span class="nm"><b>No seu bolso</b><small>gasto seu, sem a parte dos amigos</small></span><span class="val">${money(T.saidas, 0)}</span></div>
+        <div class="row"><span class="nm"><b>Na sua conta</b><small>fatura ${money(X.fat, 0)} + Pix/débito ${money(X.pix, 0)}${X.voltou >= 1 ? ` · voltaram ${money(X.voltou, 0)} em Pix` : ''}</small></span><span class="val">${money(X.saiu, 0)}</span></div></div>`; })()}
     ${pos.length ? `<div class="ch" style="margin-top:12px"><h2 style="font-size:14px">Para onde foi o dinheiro</h2><span class="grow"></span><button class="btn sm ghost" data-act="limites">${I(temOrc ? 'edit' : 'flag')} ${temOrc ? 'Ajustar orçamento' : 'Definir orçamento'}</button></div>
     ${temOrc ? (() => { const cs = Object.entries(lim).filter(([, v]) => v > 0), tot = r2(sum(cs, ([, v]) => v)), gasto = r2(sum(cs, ([c]) => Math.max(0, cats[c] || 0))), fora = cs.filter(([c, v]) => (cats[c] || 0) > v).length;
       return `<p class="note" style="margin:4px 0 6px">Orçamento: ${money(gasto, 0)} de ${money(tot, 0)}${fora ? ` · <b class="neg">${fora} categoria${fora > 1 ? 's passaram' : ' passou'} do limite</b>` : ' · tudo dentro'}. Toque numa categoria para ver os gastos.</p>`; })() : ''}
