@@ -3944,6 +3944,10 @@ function contasDoSaldo(d = D()){
   const sb = d.perfil?.saldos || {}, desde = somaDias(TODAY, -120), pg = Object.values(pgCfg()?.contas || {}).filter(x => x.tipo === 'BANK').map(x => x.banco);
   return [...new Set([...Object.keys(sb), ...pg, ...allTx(d).filter(t => !t.cardId && !t.viaCartao && t.data >= desde).map(t => bancoDe(t)).filter(Boolean)])].sort(); }
 function faturaAtualDe(c, d = D()){
+  const doMes = k => r2(sum(allTx(d).filter(t => t.cardId === c.id && t.tipo === 'despesa' && t.data.slice(0, 7) === k), t => t.valor));
+  // fatura fechada que vence ainda este mês e não foi paga: é a que importa agora (ex.: "vence hoje")
+  const k0 = TODAY.slice(0, 7), v0 = `${k0}-${pad(Math.min(+c.vence || 10, diasNoMes(k0)))}`;
+  if (v0 >= TODAY && !pagamentoDaFatura(v0, d, c)) { const x = doMes(k0); if (x >= 1) return {venc:v0, valor:x, fechada:true}; }
   const venc = dueDateFor(c, TODAY), k = venc.slice(0, 7), ag = agoraDoBanco(c, infoCartao(c, d));
   const v = ag ? +ag.atual : r2(sum(allTx(d).filter(t => t.cardId === c.id && t.tipo === 'despesa' && t.data.slice(0, 7) === k), t => t.valor));
   return {venc, valor:r2(v)}; }
@@ -3957,8 +3961,8 @@ function saldoGeralHTML(d){
       <form id="sgForm" class="rows" style="margin-top:6px">${(contas.length ? contas : ['Minha conta']).map(b => `<label class="row" style="gap:10px"><span class="nm"><i class="dot" style="background:${bancoCor(b)}"></i> ${esc(b)}</span><input data-sg="${esc(b)}" inputmode="decimal" placeholder="R$ 0,00" style="width:130px;height:34px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:var(--surface);text-align:right"></label>`).join('')}
       <div style="display:flex;justify-content:flex-end;margin-top:8px"><button type="button" class="btn sm" data-act="saldoinline">Salvar saldos</button></div></form>`;
   const cs = cartoes(d).map(c => ({c, f:faturaAtualDe(c, d), l:limiteDe(c, d), u:usado(c, d)}));
-  const dir = cs.length ? `<div class="ch"><div><h2>Meus cartões</h2><small>faturas abertas</small></div><span class="grow"></span><button class="btn sm ghost" data-act="go" data-v="cartoes">Ver cartões</button></div>
-      <div class="big b2" style="margin:4px 0 2px">${big(sum(cs, x => x.f.valor))}</div>      <div class="rows" style="margin-top:10px">${cs.map(x => `<div class="row" style="cursor:pointer" data-act="cardver" data-id="${esc(x.c.id)}"><span class="nm"><i class="dot" style="background:${bancoCor(bancoCanon(x.c.banco))}"></i> ${esc(x.c.nome)}<small>vence ${fmtD(x.f.venc)}${x.l ? ` · livre ${money(r2(x.l - x.u), 0)}` : ''}</small></span><span class="val">${money(x.f.valor)}</span></div>`).join('')}</div>` : '';
+  const dir = cs.length ? `<div class="ch"><div><h2>Meus cartões</h2><small>próxima fatura a pagar</small></div><span class="grow"></span><button class="btn sm ghost" data-act="go" data-v="cartoes">Ver cartões</button></div>
+      <div class="big b2" style="margin:4px 0 2px">${big(sum(cs, x => x.f.valor))}</div>      <div class="rows" style="margin-top:10px">${cs.map(x => `<div class="row" style="cursor:pointer" data-act="cardver" data-id="${esc(x.c.id)}"><span class="nm"><i class="dot" style="background:${bancoCor(bancoCanon(x.c.banco))}"></i> ${esc(x.c.nome)}<small>${x.f.venc === TODAY ? '<b class="neg">vence hoje</b>' : 'vence ' + fmtD(x.f.venc)}${x.l ? ` · livre ${money(r2(x.l - x.u), 0)}` : ''}</small></span><span class="val">${money(x.f.valor)}</span></div>`).join('')}</div>` : '';
   return `<div class="grid" style="margin-bottom:16px"><article class="card ${dir ? 'c6' : 'c12'}">${esq}</article>${dir ? `<article class="card c6">${dir}</article>` : ''}</div>`; }
 ACT.cardver = el => { S.cardSel = el.dataset.id; go('cartoes'); };
 ACT.saldoinline = async (el, ev) => { ev?.preventDefault?.(); if (!guard()) return; const novos = {};
