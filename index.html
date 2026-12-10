@@ -3242,19 +3242,55 @@ function infoDasFaturas(files, perfil){
   const bk = f.banco || 'Cartão', old = perfil.cartaoInfo[bk]; if (old.em && old.em > (f.venc || TODAY)) return mud;
   Object.assign(old, {limite:f.limiteTotal || old.limite || 0, aberto:f.aberto ?? old.aberto ?? null, em:f.venc || TODAY, emissao:f.emissao || null, proxima:f.proxima ?? null, proxMes:f.venc ? shiftYM(f.venc.slice(0, 7), 1) : null}); return true;
 }
-function futuras(c, d = D(), n = 12){ return memo(d, 'fut|' + c.id + '|' + n + '|' + JSON.stringify([c.abertas || null, c.aberta || null]), () => futuras0(c, d, n)); }
+function futuras(c, d = D(), n = 12){ return memo(d, 'fut|' + c.id + '|' + n + '|' + JSON.stringify([c.abertas || null, c.aberta || null, c.pgPrev?.em || null]), () => futuras0(c, d, n)); }
+/* em qual fatura (mês do vencimento) cai um lançamento do cartão com esta data. No dia do fechamento já é a fatura nova
+   (o Nubank lança as parcelas da fatura aberta com a data do fechamento) */
+function faturaDaData(c, data){ const f = +c.fecha || 1, v = +c.vence || f, dia = +data.slice(8, 10), fechaEm = dia >= f ? shiftYM(data.slice(0, 7), 1) : data.slice(0, 7); return v > f ? fechaEm : shiftYM(fechaEm, 1); }
+// último fechamento até hoje (o que vem antes disso e ainda está "pendente" na Pluggy é lançamento parado, não parcela futura)
+const ultimoFechamento = (c, hoje = TODAY) => { const f = Math.min(28, +c.fecha || 1); return (+hoje.slice(8, 10) >= f ? hoje.slice(0, 7) : shiftYM(hoje.slice(0, 7), -1)) + '-' + String(f).padStart(2, '0'); };
+/* parcelas futuras e compras da fatura aberta, como o banco já sabe (Open Finance: lançamentos "pendentes" do cartão) */
+function previsaoDoCartao(c, pend, creditData, hoje = TODAY){
+  const uf = ultimoFechamento(c, hoje), chave = t => norm(String(t.description || '')).replace(/\d+\s*\/\s*\d+\s*$/, '').trim() + '|' + String(t.creditCardMetadata?.purchaseDate || '').slice(0, 10) + '|' + t.amount;
+  const paradas = new Set(pend.filter(t => String(t.date).slice(0, 10) < uf).map(chave)), meses = {};
+  pend.filter(t => String(t.date).slice(0, 10) >= uf && !paradas.has(chave(t)) && isFinite(+t.amount)).forEach(t => { const cm = t.creditCardMetadata || {}, k = faturaDaData(c, String(t.date).slice(0, 10));
+    const desc = String(t.description || 'Compra').replace(/\s*\|\s*/g, ' - ').replace(/\s*\d{1,2}\s*\/\s*\d{1,2}$/, '').trim();
+    (meses[k] ||= []).push({d:desc, v:r2(+t.amount), ...(+cm.totalInstallments > 1 ? {i:+cm.installmentNumber || 0, n:+cm.totalInstallments} : {})}); });
+  const usado = +creditData?.disaggregatedCreditLimits?.find(x => x.creditLineLimitType === 'LIMITE_CREDITO_TOTAL')?.usedAmount || null;
+  return {em:hoje, aberta:faturaDaData(c, hoje), meses, ...(usado ? {usado:r2(usado)} : {}), ...(+creditData?.creditLimit ? {limite:+creditData.creditLimit} : {})}; }
+const prevValida = c => c.pgPrev && (parseISO(TODAY) - parseISO(c.pgPrev.em)) / 864e5 <= 15 ? c.pgPrev : null;
 function futuras0(c, d, n){
   const its = doCartao(c, d), imp = its.filter(t => t.origem === 'extrato'), cur = TODAY.slice(0, 7), inf = infoCartao(c, d);
   const L = imp.length ? imp.map(t => t.data.slice(0, 7)).sort().pop() : null;   // última fatura importada
   let start = L ? shiftYM(L, 1) : shiftYM(cur, 1); if (start < cur) start = cur;
   const base = L ? imp.filter(t => t.data.startsWith(L)).map(t => ({t, p:parcelaDe(t)})).filter(x => x.p && x.p.i < x.p.n) : [];
+  // Open Finance: o banco já mandou cada parcela futura e as compras da fatura aberta: vale isso no lugar da projeção
+  const pv = prevValida(c), ag0 = agoraDoBanco(c, inf), agK = ag0?.em ? faturaDaData(c, ag0.em) : null;
+  if (pv) start = pv.aberta;
+  const somaPv = k => r2(sum(pv?.meses[k] || [], x => x.v)), depois = pv ? Object.keys(pv.meses).filter(k => k > pv.aberta) : [], somaDepois = r2(sum(depois, somaPv));
+  // os totais do app do banco (fatura atual e próximas) valem mais que a soma das parcelas: a diferença vira um ajuste, mês a mês, proporcional
+  // o que a pessoa copiou do app do banco vale se for da mesma fatura aberta e recente (até 3 dias antes da última leitura do Open Finance)
+  const usaAg = pv && ag0 && agK === pv.aberta && (parseISO(pv.em) - parseISO(ag0.em)) / 864e5 <= 3;
+  const lancadasAberta = pv ? r2(sum(its.filter(t => t.data.startsWith(pv.aberta) && t.origem === 'extrato'), t => t.valor)) : 0;
+  const alvoAberta = usaAg ? +ag0.atual : null, totAberta = alvoAberta ?? r2(somaPv(pv?.aberta) + lancadasAberta);
+  // o total usado do limite vem do banco (Open Finance) todo dia: próximas = usado − fatura aberta
+  const alvoDepois = pv?.usado ? r2(pv.usado - totAberta) : usaAg ? +ag0.proximas : null;
+  const fator = alvoDepois != null && somaDepois > 0 ? alvoDepois / somaDepois : 1;
   return Array.from({length:n}, (_, i) => { const k = shiftYM(start, i), itens = [];
     its.filter(t => t.data.startsWith(k) && t.origem !== 'extrato').forEach(t => itens.push({desc:dispDesc(t), valor:t.valor, ultima:t.inst ? t.inst.i === t.inst.n : false}));
+    if (pv && k >= pv.aberta) {
+      its.filter(t => t.data.startsWith(k) && t.origem === 'extrato').forEach(t => itens.push({desc:dispDesc(t), valor:t.valor, ultima:t.inst ? t.inst.i === t.inst.n : false}));   // já lançadas de vez nesta fatura
+      (pv.meses[k] || []).forEach(x => itens.push({desc:x.n ? `${x.d} (${x.i}/${x.n})` : x.d, valor:x.v, ultima:!!x.n && x.i === x.n, prev:true}));
+      let total = r2(sum(itens, x => x.valor)), ref = {valor:total, fonte:`Open Finance (${fmtD(pv.em)}): parcelas e compras que o banco já lançou`}; const ab = abertaDe(c, k);
+      const alvo = k === pv.aberta ? alvoAberta : k > pv.aberta && fator !== 1 && somaPv(k) ? r2(total + somaPv(k) * (fator - 1)) : null;
+      if (alvo != null && Math.abs(alvo - total) > .5) { itens.push({desc:alvo > total ? 'Diferença para bater com o app do banco' : 'Ajuste para bater com o app do banco (estornos ou antecipações)', valor:r2(alvo - total), extra:true}); total = r2(alvo); ref = {valor:total, fonte:`${usaAg ? `app do banco em ${fmtD(ag0.em)}` : `limite usado no Open Finance em ${fmtD(pv.em)}`}, com as parcelas do Open Finance`}; }
+      if (ab && ab.em >= pv.em) { const dif = r2(+ab.valor - total); if (Math.abs(dif) > .5) itens.push({desc:'Diferença para o valor que você informou', valor:dif, extra:true}); total = r2(+ab.valor); ref = {valor:total, fonte:`valor que você informou em ${fmtD(ab.em)}`, voce:true, em:ab.em}; }
+      return {k, itens, total, ref, novas:0}; }
     base.forEach(({t, p}) => { const j = p.i + mesesEntre(L, k); if (j <= p.n) itens.push({desc:`${baseDesc(t.desc)} (${j}/${p.n})`, valor:t.valor, ultima:j === p.n, prev:true}); });
     let total = r2(sum(itens, x => x.valor)), ref = null, novas = 0; const ab = abertaDe(c, k);
     if (inf?.proxMes === k && inf.proxima != null && inf.proxima > total + .5) { itens.push({desc:'Outros lançamentos que o banco já somou nesta fatura', valor:r2(inf.proxima - total), extra:true}); total = r2(inf.proxima); ref = {valor:total, fonte:`saldo em aberto que o banco informou na fatura de ${fmtD(inf.em)}`}; }
     // fatura aberta: vale o que a pessoa copiou do app do banco (inclui compras feitas depois do último PDF)
-    const ag = agoraDoBanco(c, inf); if (ag && !ab && k === (inf?.proxMes || cur) && +ag.atual > total + .5) { itens.push({desc:`Compras novas desde o fechamento (app do banco em ${fmtD(ag.em)})`, valor:r2(+ag.atual - total), extra:true}); total = r2(+ag.atual); ref = {valor:total, fonte:`valor da fatura atual no app do banco em ${fmtD(ag.em)}`}; }
+    // a "fatura atual" do app do banco é a que estava aberta no dia em que a pessoa copiou (não a do último PDF)
+    const ag = ag0; if (ag && !ab && k === (agK || inf?.proxMes || cur) && +ag.atual > total + .5) { itens.push({desc:`Compras novas desde o fechamento (app do banco em ${fmtD(ag.em)})`, valor:r2(+ag.atual - total), extra:true}); total = r2(+ag.atual); ref = {valor:total, fonte:`valor da fatura atual no app do banco em ${fmtD(ag.em)}`}; }
     if (ab) { novas = r2(Math.max(0, ab.valor - total)); if (novas > .5) itens.push({desc:'Compras novas (detalhes chegam quando você importar esta fatura)', valor:novas, extra:true}); total = r2(Math.max(total, +ab.valor)); ref = {valor:+ab.valor, fonte:`valor que você informou em ${fmtD(ab.em)}`, voce:true, em:ab.em}; }
     return {k, itens, total, ref, novas}; });
 }
@@ -3300,7 +3336,7 @@ function futurasHTML(c, d){
     ${vzCol({id:'fut-' + c.id, h:150, w:20, series:[{nome:'Fatura', cor:'var(--c-1)'}], pts:ls.map(x => ({rot:mesCurto(x.k), tt:`Fatura que vence em ${MESES[+x.k.slice(5) - 1].toLowerCase()}`, vals:[x.total], on:x.k === sel,
       cores:[x.k === sel ? 'var(--c-1)' : 'var(--c-1-soft)'], lab:x.k === sel && x.total ? vzCompact(x.total) : '', act:`data-act="futsel" data-c="${esc(c.id)}" data-k="${x.k}"`, nota:x.ref ? `Pelo ${x.ref.fonte}` : 'Só parcelas já compradas · clique para ver'}))})}
     ${queda ? `<p class="note" style="margin:4px 0 10px">${I('spark')} Em <b>${MESES[+queda.k.slice(5) - 1].toLowerCase()}</b> sua fatura fica <b class="pos">${money(queda.v)}</b> mais leve: algumas parcelas terminam.</p>` : ''}
-    ${(() => { const inf = infoCartao(c, d), ag = agoraDoBanco(c, inf); if (!ag) return ''; const k0 = inf?.proxMes || TODAY.slice(0, 7), dep = r2(sum(futuras(c, d, 36).filter(x => x.k > k0), x => x.total)), dif = r2(+ag.proximas - dep);
+    ${(() => { const inf = infoCartao(c, d), ag = agoraDoBanco(c, inf); if (!ag) return ''; const k0 = ag.em ? faturaDaData(c, ag.em) : inf?.proxMes || TODAY.slice(0, 7), dep = r2(sum(futuras(c, d, 36).filter(x => x.k > k0), x => x.total)), dif = r2(+ag.proximas - dep);
       return `<p class="note" style="margin:4px 0 10px">${I('bank')} No app do banco (${fmtD(ag.em)}), as faturas depois de ${MESES[+k0.slice(5) - 1].toLowerCase()} somam <b>${money(ag.proximas)}</b>; as parcelas que eu conheço dão <b>${money(dep)}</b>. ${Math.abs(dif) <= 1 ? 'Bate.' : dif > 0 ? `A diferença (${money(dif)}) são parcelas de compras feitas depois do último PDF: elas aparecem mês a mês quando você importar a próxima fatura.` : `Eu prevejo ${money(-dif)} a mais: alguma parcela pode ter sido antecipada ou estornada. A próxima fatura em PDF acerta isso.`}</p>`; })()}
     <div class="ch" style="margin-top:6px"><div><h2 style="font-size:15px">Vence ${fmtD(periodoFatura(c, sel).venc)} · ${money(m.total)}</h2><small>${periodoFatura(c, sel).txt}</small></div><span class="grow"></span>
       <button class="btn sm ghost" data-act="abertamodal" data-c="${esc(c.id)}" data-k="${sel}">${I('edit')} ${abertaDe(c, sel) ? 'Atualizar' : 'Informar'} valor do app do banco</button></div>
@@ -4586,6 +4622,9 @@ async function pgSincronizar(manual, continuar){
         // pelo MeuPluggy o saldo costuma vir 0 (não informado): saldo zero da Pluggy não apaga o saldo que o app já sabe
         if (!cartao && acc.balance != null && isFinite(+acc.balance) && +acc.balance !== 0) await mudaPerfil(p => { (p.saldos ||= {})[banco] = {valor:r2(+acc.balance), data:TODAY, fonte:'openfinance'}; delete p.saldo; });
         const f = pgArquivo(acc, await pgTransacoes(acc.id, pgDesde(acc, banco, card), cfg), banco, card);
+        // cartão: as parcelas futuras e as compras da fatura aberta (pendentes na Pluggy) viram a previsão das próximas faturas
+        if (card) { try { const pend = (await pgTransacoes(acc.id, shiftYM(ultimoFechamento(card).slice(0, 7), -3) + '-01', cfg)).filter(t => t?.status === 'PENDING'); const pv = previsaoDoCartao(card, pend, acc.creditData);
+          await mudaPerfil(p => { const cc = (p.cartoes || []).find(x => x.id === card.id); if (cc) { cc.pgPrev = pv; if (pv.limite && !cc.limite) cc.limite = pv.limite; } }); } catch (e) {} }
         let r = 'ok'; if (f.rows.length) { const nChat = S.chat.length; r = await pgImportar(f, card, acc.id); if (r !== 'revisar') S.chat.splice(nChat); }
         if (r === 'revisar') { pendente = banco; break; }
         await mudaPerfil(p => { p.pluggy ||= {}; (p.pluggy.contas ||= {})[acc.id] = {ate:TODAY, banco, cardId:card?.id || null, tipo:acc.type, nome:acc.marketingName || acc.name || '', saldo:+acc.balance || 0}; });
